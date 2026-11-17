@@ -14,6 +14,7 @@ import { Lifecycle } from './Lifecycle'
 import { Tenants } from './Tenants'
 import { Settings } from './Settings'
 import { Observability } from './Observability'
+import { AIObservability } from './AIObservability'
 import { Memory } from './Memory'
 import { Skills } from './Skills'
 import { ActivityLedger } from './ActivityLedger'
@@ -35,6 +36,9 @@ const TABS: Tab[] = [
   // 它们看的是能力开没开，与上面的沙箱/回收同属运行时，而租户与设置是全局配置，
   // 放最后天然是「收尾」的位置。
   { path: '/admin/observability', label: '可观测' },
+  // 「AI 可观测」紧跟其后而不是替代它：一个看外部 Langfuse trace（可能要配 SaaS），
+  // 一个看本机采集的指标与瀑布（不配任何东西也有）。两者回答的是不同问题。
+  { path: '/admin/ai-observability', label: 'AI 可观测' },
   { path: '/admin/memory', label: '记忆' },
   { path: '/admin/skills', label: '能力包' },
   // 自闭环两个面板放在「行动账本」附近：都看「平台跑完一轮留下了什么」。
@@ -72,6 +76,8 @@ export function AdminLayout({ path }: { path: string }) {
         return <Lifecycle />
       case '/admin/observability':
         return <Observability />
+      case '/admin/ai-observability':
+        return <AIObservability />
       case '/admin/memory':
         return <Memory />
       case '/admin/skills':

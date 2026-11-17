@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WangYulong666/astra-agent/internal/aitelemetry"
 	"github.com/WangYulong666/astra-agent/internal/api"
 	"github.com/WangYulong666/astra-agent/internal/auth"
 	"github.com/WangYulong666/astra-agent/internal/distill"
@@ -128,6 +129,9 @@ type Server struct {
 	remote remotedesk.Manager
 	// tunnel 是外网中继隧道（ASTRA_RELAY_URL 配置后才有）。
 	tunnel relay.Tunnel
+	// telemetry 是自托管 AI 可观测（span 采集 + 落盘）。
+	telemetry aitelemetry.Store
+	ingester  aitelemetry.Ingester
 	// tracer 是观测出口本体；stopTrace 只停事件桥，不关 worker，
 	// 退出前还要单独调 tracer.Close()（顺序见 Close）。可能是 Disabled 的空实现。
 	tracer trace.Tracer
@@ -410,6 +414,22 @@ func New(cfg Config) (*Server, error) {
 	info["remote"] = boolLabel(remote != nil)
 	info["insights"] = boolLabel(insights != nil)
 
+	// 自托管 AI 可观测：开了就一定会落盘，不开也不影响任何主链路。
+	// 失败只告警（例如目录不可写），不能让控制面起不来。
+	if tel, terr := aitelemetry.Open(aitelemetry.Config{
+		Dir:    filepath.Join(cfg.DataDir, "telemetry"),
+		Logger: lg,
+	}); terr != nil {
+		lg.Printf("⚠ AI 可观测未启用: %v", terr)
+	} else {
+		s.telemetry = tel
+		s.ingester = aitelemetry.NewIngester(tel, aitelemetry.NewStoreResolver(st), lg)
+		// 全局事件流：工具/run/审批 span 都从这里折叠，不需要改 runner。
+		s.hub.OnGlobal(s.ingester.OnEvent)
+		lg.Printf("AI 可观测已启用（数据 %s/telemetry）", cfg.DataDir)
+	}
+	info["aiObservability"] = boolLabel(s.telemetry != nil)
+
 	switches := make(map[string]bool, len(info))
 	for k, v := range info {
 		switches[k] = v == "on"
@@ -449,7 +469,9 @@ func New(cfg Config) (*Server, error) {
 		Distiller: capa.Distiller, Connectors: capa.Connectors, Browsers: capa.Browsers,
 		Collab: coord, Ledger: ledger,
 		Capabilities: caps, SkillHub: skillHub, Insights: insights, Docs: docsLib,
-		Remote: remote,
+		Remote:            remote,
+		Telemetry:         s.telemetry,
+		TelemetryIngester: s.ingester,
 		Tunnel: func() relay.TunnelStats {
 			if s.tunnel == nil {
 				return relay.TunnelStats{}
@@ -580,6 +602,10 @@ func (s *Server) Close() error {
 	}
 	if s.stopAutoDistill != nil {
 		s.stopAutoDistill()
+	}
+	// 采集器先关：它内部有异步写盘协程，必须在关存储/退出前把队列落完。
+	if s.telemetry != nil {
+		_ = s.telemetry.Close()
 	}
 	// 隧道先断：否则 relay 侧会认为设备还在线，手机连上来一直等到超时。
 	if s.tunnel != nil {

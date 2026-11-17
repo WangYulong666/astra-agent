@@ -1,4 +1,7 @@
 import type {
+  AIObsSpan,
+  AIObsStats,
+  AIObsSummary,
   APIKey,
   AuditLog,
   BootstrapResponse,
@@ -544,6 +547,71 @@ export const obsApi = {
     if (runId) q.set('run_id', runId)
     return request<{ items: ObsTrace[]; limit: number }>(`/v1/admin/obs/traces?${q.toString()}`)
   },
+}
+
+// ── 自托管 AI 可观测（GET /v1/admin/ai-obs/*）────────────────────
+//
+// 与上面的 obsApi 是两件事，页面也并存：
+//   obsApi   = Langfuse（外部 SaaS，看完整 trace，点行新窗口打开）
+//   aiObsApi = 本机采集（不配任何东西也有，看指标与瀑布，全在站内）
+//
+// **503 = 未接入**，不是「在跑但没数据」。调用方必须按状态码分支，
+// 不能把 503 当成空数组画一张空表（Langfuse 那页踩过同样的坑）。
+
+/** from/to 都是 RFC3339；都不传时后端按最近 24 小时处理。 */
+export type AIObsWindow = { from?: string; to?: string }
+
+/** 明细查询条件。status 只有 ok / error / cancelled（reason 不能再往下筛）。 */
+export type AIObsSpanQuery = AIObsWindow & {
+  kind?: string
+  status?: string
+  model?: string
+  tool?: string
+  traceId?: string
+  limit?: number
+}
+
+/** 统一拼 query：空串与 undefined 都不落进 URL，否则后端会把 "" 当成过滤值。 */
+function aiObsQuery(params: Record<string, string | number | undefined>): string {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === '') continue
+    q.set(k, String(v))
+  }
+  const s = q.toString()
+  return s ? `?${s}` : ''
+}
+
+export const aiObsApi = {
+  overview: (w: AIObsWindow & { kind?: string } = {}) =>
+    request<AIObsSummary>(
+      `/v1/admin/ai-obs/overview${aiObsQuery({ from: w.from, to: w.to, kind: w.kind })}`,
+    ),
+
+  spans: (q: AIObsSpanQuery = {}) =>
+    request<{ items: AIObsSpan[]; count: number }>(
+      `/v1/admin/ai-obs/spans${aiObsQuery({
+        from: q.from,
+        to: q.to,
+        kind: q.kind,
+        status: q.status,
+        model: q.model,
+        tool: q.tool,
+        traceId: q.traceId,
+        limit: q.limit,
+      })}`,
+    ),
+
+  /** 一条链路，后端已按时间正序返回（瀑布图直接用，不再排序）。 */
+  trace: (traceId: string, w: AIObsWindow = {}) =>
+    request<{ traceId: string; items: AIObsSpan[]; count: number }>(
+      `/v1/admin/ai-obs/traces/${encodeURIComponent(traceId)}${aiObsQuery({
+        from: w.from,
+        to: w.to,
+      })}`,
+    ),
+
+  stats: () => request<AIObsStats>('/v1/admin/ai-obs/stats'),
 }
 
 /** GET /v1/memory/stats。未配置 Milvus 时 enabled=false、backend=disabled。 */

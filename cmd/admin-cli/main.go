@@ -89,6 +89,8 @@ func run(args []string, out, errW io.Writer, in io.Reader) int {
 		return a.cmdRemote(sub, rest)
 	case "obs":
 		return a.cmdObs(sub, rest)
+	case "aiobs":
+		return a.cmdAIObs(sub, rest)
 	case "memory":
 		return a.cmdMemory(sub, rest)
 	default:
@@ -101,7 +103,7 @@ func run(args []string, out, errW io.Writer, in io.Reader) int {
 var knownCommands = map[string]bool{
 	"login": true, "whoami": true, "tenant": true, "user": true, "quota": true,
 	"key": true, "sandbox": true, "audit": true, "logs": true, "remote": true,
-	"obs": true, "memory": true,
+	"obs": true, "aiobs": true, "memory": true,
 	"version": true, "help": true, "-h": true, "--help": true, "--version": true,
 }
 
@@ -109,7 +111,8 @@ var knownCommands = map[string]bool{
 // 否则 `user reset-password <id>` 里的 id 会被当成子命令吃掉。
 var groupCommands = map[string]bool{
 	"tenant": true, "user": true, "quota": true, "key": true,
-	"sandbox": true, "audit": true, "logs": true, "remote": true, "obs": true, "memory": true,
+	"sandbox": true, "audit": true, "logs": true, "remote": true, "obs": true,
+	"aiobs": true, "memory": true,
 }
 
 // splitCommand 与 astra-cli 同构：从左扫到第一个已知命令名作为锚点，
@@ -295,6 +298,10 @@ func (a *app) printMainHelp() {
   remote action <sessionID> <动作> [参数]                    快捷操作（开 App/网址/截屏/锁屏）
   obs status                                                 观测能力状态与所需变量
   obs traces [--run RUN_ID] [--limit 20]                     trace 反查
+  aiobs overview [--from T] [--to T] [--kind K]              自托管 AI 可观测概览（UTC）
+  aiobs spans [--kind K] [--status S] [--limit N]            span 明细（最新在前）
+  aiobs trace <traceID>                                      一条链路的瀑布
+  aiobs stats                                                采集器状态（是否在丢数据）
   memory stats [--tenant ID]                                 记忆只读统计（不含内容）
   version                                                    版本
 

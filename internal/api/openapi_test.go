@@ -165,6 +165,10 @@ var codeRoutes = []string{
 	"GET /v1/remote/sessions/{id}/stream",
 	"POST /v1/remote/sessions/{id}/actions",
 	"GET /v1/remote/tunnel",
+	"GET /v1/admin/ai-obs/overview",
+	"GET /v1/admin/ai-obs/spans",
+	"GET /v1/admin/ai-obs/traces/{traceID}",
+	"GET /v1/admin/ai-obs/stats",
 
 	// 文档模块（只读，随二进制分发）
 	"GET /v1/docs",

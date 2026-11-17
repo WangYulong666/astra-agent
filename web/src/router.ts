@@ -15,6 +15,8 @@ export const ROUTES = [
   '/admin/lifecycle',
   // 平台扩展的三个面板：可观测 / 记忆 / 能力包
   '/admin/observability',
+  // 自托管 AI 可观测：与上面的 Langfuse 页并存（外部 trace vs 本地指标与瀑布）
+  '/admin/ai-observability',
   '/admin/memory',
   '/admin/skills',
   // 用户视角行动账本；自闭环两个面板排在它附近

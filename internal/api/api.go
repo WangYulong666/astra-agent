@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/WangYulong666/astra-agent/internal/activity"
+	"github.com/WangYulong666/astra-agent/internal/aitelemetry"
 	"github.com/WangYulong666/astra-agent/internal/auth"
 	"github.com/WangYulong666/astra-agent/internal/browser"
 	"github.com/WangYulong666/astra-agent/internal/capability"
@@ -97,6 +98,11 @@ type Config struct {
 	Remote remotedesk.Manager
 	// Tunnel 返回外网中继隧道状态；nil 表示没配 ASTRA_RELAY_URL。
 	Tunnel func() relay.TunnelStats
+	// Telemetry 是自托管 AI 可观测（每次模型/工具调用一条 span）。
+	// nil 时相关接口回 503，不假装有数据。
+	Telemetry aitelemetry.Store
+	// TelemetryIngester 供 LLM 网关上报耗时/TTFT/token（只有调用当场才有）。
+	TelemetryIngester aitelemetry.Ingester
 
 	TraceEndpoint     string
 	TraceDashboardURL string
@@ -200,6 +206,11 @@ func Handler(cfg Config) (http.Handler, error) {
 	// ── 观测（Langfuse）──────────────────────────────────────────
 	mux.HandleFunc("GET /v1/admin/obs/config", h.authed(h.obsConfig, auth.ActionObsRead))
 	mux.HandleFunc("GET /v1/admin/obs/traces", h.authed(h.obsTraces, auth.ActionObsRead))
+	// 自托管 AI 可观测：不依赖 Langfuse，配不配外部服务都得有。
+	mux.HandleFunc("GET /v1/admin/ai-obs/overview", h.authed(h.aiObsOverview, auth.ActionObsRead))
+	mux.HandleFunc("GET /v1/admin/ai-obs/spans", h.authed(h.aiObsSpans, auth.ActionObsRead))
+	mux.HandleFunc("GET /v1/admin/ai-obs/traces/{traceID}", h.authed(h.aiObsTrace, auth.ActionObsRead))
+	mux.HandleFunc("GET /v1/admin/ai-obs/stats", h.authed(h.aiObsStats, auth.ActionObsRead))
 
 	// ── 出网管控 ────────────────────────────────────────────────
 	// 读策略给所有登录用户（他要知道自己能不能装包），改策略只给管租户的人。

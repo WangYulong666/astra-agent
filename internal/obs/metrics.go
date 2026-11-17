@@ -106,7 +106,98 @@ var (
 		Help:    "HTTP 请求耗时（秒）",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"method", "path"})
+
+	// ── 自托管 AI 可观测 ───────────────────────────────────────
+	//
+	// 这三个指标和 aitelemetry 的 Span 是同一批事实的两种形态：
+	// Span 给「查一条链路 / 一个人看」，指标给「告警 / 看趋势」。
+	// 不上 summary（分位数）：summary 的分位数不能跨实例聚合，多副本下
+	// 抓回来求平均是错的；histogram 可以跨实例合并。
+
+	// llmLatency 一次模型调用的端到端耗时。桶覆盖「首 token 就结束的一问一答」
+	// 到「长文生成」；超过 60s 的全落 +Inf，那是异常而不是常态。
+	llmLatency = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "astra_llm_latency_seconds",
+		Help:    "LLM 调用端到端耗时（秒）",
+		Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60},
+	}, []string{"model"})
+
+	// llmTTFT 首 token 耗时。桶比 latency 更细、整体更小：
+	// 用户感知的「卡不卡」几乎只由它决定。
+	llmTTFT = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "astra_llm_ttft_seconds",
+		Help:    "LLM 首 token 耗时（秒），非流式不观测",
+		Buckets: []float64{0.02, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20},
+	}, []string{"model"})
+
+	// llmErrorsTotal reason 是固定枚举（见 aiObsReasons），不用上游原话：
+	// 一是基数，二是原话里常有 token/URL，不该进指标。
+	llmErrorsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "astra_llm_errors_total",
+		Help: "LLM 调用错误计数，reason=rate_limit|timeout|auth|bad_request|upstream|cancelled|unknown",
+	}, []string{"reason"})
+
+	// toolDuration tool 名来自 agent 的工具集合（有限），status 只有三态。
+	// 桶从 10ms 到 5min：工具的耗时分布比模型调用宽得多。
+	toolDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "astra_tool_duration_seconds",
+		Help:    "工具调用耗时（秒），从 tool_call_start 到 completed/failed",
+		Buckets: []float64{0.01, 0.03, 0.05, 0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300},
+	}, []string{"tool", "status"})
 )
+
+// AI 可观测的错误原因与状态取值。
+//
+// 为什么不 import aitelemetry：obs 是最底层的埋点包，aitelemetry 依赖它，
+// 反过来 import 就成环。两边的字符串是契约（同样是 Prometheus 的 label 值），
+// 改一处必须改另一处。
+const (
+	ReasonRateLimit  = "rate_limit"
+	ReasonTimeout    = "timeout"
+	ReasonAuth       = "auth"
+	ReasonBadRequest = "bad_request"
+	ReasonUpstream   = "upstream"
+	ReasonCancelled  = "cancelled"
+	ReasonUnknown    = "unknown"
+)
+
+// aiObsReasons 是 reason label 的白名单。
+var aiObsReasons = map[string]bool{
+	ReasonRateLimit: true, ReasonTimeout: true, ReasonAuth: true,
+	ReasonBadRequest: true, ReasonUpstream: true, ReasonCancelled: true,
+	ReasonUnknown: true,
+}
+
+// aiObsStatuses 是 span 的三态，与 aitelemetry.Status* 一致。
+// 注意它和上面 run 终态（completed/failed/cancelled）不是同一套取值：
+// run 终态是状态机，span 状态是观测结果，混用会让 astra_tool_duration_seconds
+// 出现两种口径的 label。
+const (
+	AIObsOK        = "ok"
+	AIObsError     = "error"
+	AIObsCancelled = "cancelled"
+)
+
+var aiObsStatuses = map[string]bool{
+	AIObsOK: true, AIObsError: true, AIObsCancelled: true,
+}
+
+// labelValue 收敛 label 基数：去空白、空值兜底 unknown、超长截断。
+//
+// 不做「白名单枚举」是因为 model / tool 本来就是开放集合（新增型号、
+// 新增工具都不该改代码）；真正要防的是空字符串和把 run id 之类塞进 label。
+func labelValue(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "unknown"
+	}
+	// 按 rune 截断：label 必须是合法 UTF-8，按字节切会把最后一个中文字切坏，
+	// Prometheus 抓取端会直接拒收整页。
+	if r := []rune(s); len(r) > 64 {
+		s = string(r[:64])
+	}
+	return s
+}
 
 func init() {
 	registry.MustRegister(
@@ -119,6 +210,10 @@ func init() {
 		llmCostMicroUSDTotal,
 		httpRequestsTotal,
 		httpRequestDuration,
+		llmLatency,
+		llmTTFT,
+		llmErrorsTotal,
+		toolDuration,
 		prometheus.NewGoCollector(),
 		prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}),
 	)
@@ -131,6 +226,9 @@ func init() {
 	}
 	for _, d := range []string{DecisionAllow, DecisionDeny, DecisionTimeout} {
 		approvalsTotal.WithLabelValues(d)
+	}
+	for r := range aiObsReasons {
+		llmErrorsTotal.WithLabelValues(r)
 	}
 
 	enabled.Store(true)
@@ -242,6 +340,59 @@ func RecordLLMUsage(model string, inputTokens, outputTokens, costMicroUSD int64)
 	if costMicroUSD > 0 {
 		llmCostMicroUSDTotal.WithLabelValues(model).Add(float64(costMicroUSD))
 	}
+}
+
+// ── AI 可观测入口 ────────────────────────────────────────────
+
+// RecordLLMLatency 记一次模型调用的耗时与首 token 耗时。
+//
+// 两个都不合法时整条都不观测：宁可少一个样本，也不要往 histogram 里塞
+// 一条会把 P95 带偏的 0。
+func RecordLLMLatency(model string, d time.Duration, ttft time.Duration) {
+	if !enabled.Load() {
+		return
+	}
+	model = labelValue(model)
+	// 负耗时来自时钟回拨；超过 1h 的只可能是「Start 是零值」（会算成几十万秒）。
+	// 和 runDuration 用同一条判断口径。
+	if d >= 0 && d < time.Hour {
+		llmLatency.WithLabelValues(model).Observe(d.Seconds())
+	}
+	// TTFT 只给流式：0 表示「非流式或没测到」，不观测（否则会堆一批假的 0 秒样本）。
+	if ttft > 0 && ttft < time.Hour {
+		llmTTFT.WithLabelValues(model).Observe(ttft.Seconds())
+	}
+}
+
+// RecordLLMError 记一次模型调用失败。reason 必须是枚举里的值，
+// 未知值收敛成 unknown——不能让上游错误文本变成 label。
+func RecordLLMError(reason string) {
+	if !enabled.Load() {
+		return
+	}
+	if !aiObsReasons[reason] {
+		reason = ReasonUnknown
+	}
+	llmErrorsTotal.WithLabelValues(reason).Inc()
+}
+
+// RecordToolDuration 记一次工具调用的耗时。
+//
+// tool 名取不到时记 unknown 而不是丢掉：丢掉会让「工具有没有被观测到」
+// 这件事本身无法回答。
+func RecordToolDuration(tool, status string, d time.Duration) {
+	if !enabled.Load() {
+		return
+	}
+	tool = labelValue(tool)
+	if !aiObsStatuses[status] {
+		status = "unknown"
+	}
+	// 工具可能跑很久（长任务 30 分钟），但超过 1h 的只可能是起止时间错配。
+	if d < 0 || d > time.Hour {
+		return
+	}
+	toolDuration.WithLabelValues(tool, status).Observe(d.Seconds())
 }
 
 // ── HTTP 指标中间件 ──────────────────────────────────────────

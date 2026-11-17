@@ -19,9 +19,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/WangYulong666/astra-agent/internal/aitelemetry"
 	"github.com/WangYulong666/astra-agent/internal/auth"
 	"github.com/WangYulong666/astra-agent/internal/llm"
 	"github.com/WangYulong666/astra-agent/internal/obs"
@@ -201,10 +203,36 @@ func (h *handler) llmProxy(w http.ResponseWriter, r *http.Request) {
 	recCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 	defer cancel()
 
-	err = gw.ServeWith(r.Context(), w, r, meta, func(model string, in, out int64) {
+	// 可观测与记账是两条独立的路：
+	//   - 记账（recordUsage）负责「花了多少」，错了要能对账；
+	//   - 观测（RecordLLM）负责「快不快、为什么慢」，错了只影响看板。
+	// 所以 observer 永远只读，不改变 recordUsage 的任何行为；ingester 为 nil
+	// 时直接传 nil 接口，网关那边完全不进观察分支。
+	start := time.Now()
+	var obs llm.Observer
+	if h.cfg.TelemetryIngester != nil {
+		obs = &llmCallObserver{
+			ing:   h.cfg.TelemetryIngester,
+			gw:    gw,
+			start: start,
+			// TraceID 用 X-Astra-Run-Id 串链（约定头），没带就退回会话 id：
+			// 这样一条 run 里的所有调用才能在瀑布图里排在一起。
+			base: aitelemetry.LLMCall{
+				TraceID:  firstNonEmpty(r.Header.Get("X-Astra-Run-Id"), claims.SessionID),
+				Tenant:   claims.TenantID,
+				User:     claims.UserID,
+				Session:  claims.SessionID,
+				Provider: meta.Provider,
+				Model:    model,
+				Start:    start,
+			},
+		}
+	}
+
+	err = gw.ServeObserved(r.Context(), w, r, meta, func(model string, in, out int64) {
 		cost := gw.Cost(model, in, out)
 		h.recordUsage(recCtx, r, claims, meta.Provider, model, in, out, cost)
-	})
+	}, obs)
 	switch {
 	case err == nil:
 		return
@@ -261,6 +289,61 @@ func (h *handler) recordUsage(ctx context.Context, r *http.Request, claims auth.
 		"outputTokens": out,
 		"costMicroUsd": cost,
 	})
+}
+
+// llmCallObserver 把网关的 Observer 回调适配成 aitelemetry.LLMCall。
+//
+// 为什么单独一个类型而不是在闭包里攒变量：FirstToken 与 Done 由转发器在两个
+// 时机调用，闭包要共享状态就得加锁；收成一个类型后，锁的边界和「Done 只生效
+// 一次」这条不变量都有地方写注释。
+type llmCallObserver struct {
+	ing   aitelemetry.Ingester
+	gw    *llm.Gateway
+	base  aitelemetry.LLMCall
+	start time.Time
+
+	mu   sync.Mutex
+	ttft time.Time
+	done bool
+}
+
+func (o *llmCallObserver) FirstToken() {
+	o.mu.Lock()
+	if o.ttft.IsZero() {
+		o.ttft = time.Now()
+	}
+	o.mu.Unlock()
+}
+
+func (o *llmCallObserver) Done(model string, in, out int64, statusCode int, err error) {
+	o.mu.Lock()
+	if o.done {
+		// 网关保证只调一次，这里再兜一层：重复记账比漏记更难解释。
+		o.mu.Unlock()
+		return
+	}
+	o.done = true
+	ttft := o.ttft
+	o.mu.Unlock()
+
+	c := o.base
+	if m := strings.TrimSpace(model); m != "" {
+		c.Model = m
+	}
+	// 透明转发（GET /models 之类）既没有 model 也没有 usage，不是「一次模型调用」，
+	// 记一条空 span 只会把调用量抬高、把平均耗时拉低。
+	if c.Model == "" && in == 0 && out == 0 && err == nil && statusCode < 300 {
+		return
+	}
+	c.InTokens, c.OutTokens = in, out
+	c.StatusCode = statusCode
+	c.Err = err
+	c.Duration = time.Since(o.start)
+	if !ttft.IsZero() {
+		c.TTFT = ttft.Sub(o.start)
+	}
+	c.CostMicro = o.gw.Cost(c.Model, in, out)
+	o.ing.RecordLLM(c)
 }
 
 // firstNonEmpty 取第一个非空字符串。

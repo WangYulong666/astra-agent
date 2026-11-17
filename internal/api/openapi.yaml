@@ -2514,6 +2514,105 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /v1/admin/ai-obs/overview:
+    get:
+      operationId: ai_obs_overview
+      summary: "AI 可观测概览：调用量、错误率、token、成本、P50/P95/P99、按模型/工具/租户分组。"
+      tags: [Observability]
+      parameters:
+        - { name: from, in: query, schema: { type: string }, description: "RFC3339 或 YYYY-MM-DD；缺省 24 小时前" }
+        - { name: to, in: query, schema: { type: string }, description: "缺省现在" }
+        - { name: kind, in: query, schema: { type: string, enum: [llm, tool, run, approval] } }
+      responses:
+        "200":
+          description: "聚合结果。"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "503":
+          description: "AI 可观测未接入。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/admin/ai-obs/spans:
+    get:
+      operationId: ai_obs_spans
+      summary: "AI 可观测明细（最新在前），支持按 kind/status/model/tool/traceId 过滤。"
+      tags: [Observability]
+      parameters:
+        - { name: from, in: query, schema: { type: string } }
+        - { name: to, in: query, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string, enum: [llm, tool, run, approval] } }
+        - { name: status, in: query, schema: { type: string, enum: [ok, error, cancelled] } }
+        - { name: model, in: query, schema: { type: string } }
+        - { name: tool, in: query, schema: { type: string } }
+        - { name: traceId, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer }, description: "默认 500，上限 5000" }
+      responses:
+        "200":
+          description: "span 列表。"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "503":
+          description: "AI 可观测未接入。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/admin/ai-obs/traces/{traceID}:
+    get:
+      operationId: ai_obs_trace
+      summary: "一条链路（按 run 串起的所有 span），时间正序，给瀑布图用。"
+      tags: [Observability]
+      parameters:
+        - { name: traceID, in: path, required: true, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string } }
+        - { name: to, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: "链路 span。"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: "缺少 traceID。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "503":
+          description: "AI 可观测未接入。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/admin/ai-obs/stats:
+    get:
+      operationId: ai_obs_stats
+      summary: "采集器自身状态：是否在丢数据、落盘量、最早一条的时间。"
+      tags: [Observability]
+      responses:
+        "200":
+          description: "采集器状态。"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "503":
+          description: "AI 可观测未接入。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /v1/openapi.json:
     get:
       operationId: get_openapi

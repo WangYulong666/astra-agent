@@ -96,5 +96,13 @@ var knownCommands = []CommandSpec{
 	{"admin-cli", "obs status", `admin-cli obs status`, "观测能力状态与所需环境变量", []string{"trace"}},
 	{"admin-cli", "obs traces", `admin-cli obs traces [--run RUN_ID] [--limit 20]`, "trace 反查", []string{"trace"}},
 
+	// aiobs 是**自托管**可观测（不依赖 Langfuse），但能力开关仍复用 "trace"：
+	// 它在服务端就是「有没有开启观测」这一个开关，另造一个 observability
+	// 会让同一个装配问题出现两种「未启用」的说法。等真的拆成两个开关再改。
+	{"admin-cli", "aiobs overview", `admin-cli aiobs overview [--from T] [--to T] [--kind K]`, "自托管 AI 可观测概览（UTC：调用/错误率/token/成本/分位）", []string{"trace"}},
+	{"admin-cli", "aiobs spans", `admin-cli aiobs spans [--kind K] [--status S] [--model M] [--tool T] [--limit N] [--from T] [--to T]`, "span 明细（最新在前）", []string{"trace"}},
+	{"admin-cli", "aiobs trace", `admin-cli aiobs trace <traceID>`, "一条链路的瀑布（按耗时归一化，纯文本）", []string{"trace"}},
+	{"admin-cli", "aiobs stats", `admin-cli aiobs stats`, "采集器状态（Recorded/Dropped/Files/Bytes/Oldest）", []string{"trace"}},
+
 	{"admin-cli", "memory stats", `admin-cli memory stats [--tenant ID]`, "记忆只读统计（集合级，不含内容）", []string{"memory"}},
 }

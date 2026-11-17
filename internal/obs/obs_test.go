@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/WangYulong666/astra-agent/internal/store"
 )
 
@@ -130,6 +132,9 @@ func TestHandlerExposesRunMetrics(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/healthz", nil))
 
+	// 这些是**进程级全局**指标，-count=N 或同包多次运行时值会累加。
+	// 断言绝对值（==1）会在第二轮就失败——本仓真踩过。改成断言增量。
+	beforeCompleted := testutil.ToFloat64(runsTotal.WithLabelValues(StatusCompleted))
 	RecordRunFinished(StatusCompleted, 3*time.Second)
 	RecordRunFinished(StatusFailed, 100*time.Millisecond)
 	RecordApproval(DecisionDeny)
@@ -157,8 +162,8 @@ func TestHandlerExposesRunMetrics(t *testing.T) {
 			t.Errorf("/metrics 输出缺少 %q", want)
 		}
 	}
-	if !strings.Contains(body, `astra_runs_total{status="completed"} 1`) {
-		t.Errorf("astra_runs_total 没记到 completed: %s", grep(body, "astra_runs_total"))
+	if got := testutil.ToFloat64(runsTotal.WithLabelValues(StatusCompleted)) - beforeCompleted; got != 1 {
+		t.Errorf("astra_runs_total completed 应 +1，实际 +%v: %s", got, grep(body, "astra_runs_total"))
 	}
 }
 

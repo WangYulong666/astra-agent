@@ -244,3 +244,102 @@ export type LifecycleView = {
   // 尚未扫描过时后端不给这个字段（不是给一个全零报告）。
   lastSweep?: LifecycleReport
 }
+
+// ── 自托管 AI 可观测（internal/aitelemetry 的 json tag 一一对应）──────
+//
+// 这一组是全链路里**唯一**会出现在浏览器上的调用记录。字段刻意只有标量：
+// 没有 prompt / completion / 工具参数，接口层也就无从泄露（见 aitelemetry.go 顶部）。
+// 时间都是 Go 的 time.Time，零值会以 "0001-01-01T00:00:00Z" 出现，展示前用 isZeroTime 判掉。
+
+/** 分组聚合：模型 / 工具 / 错误原因 / 租户 / 类型共用同一形状。 */
+export type AIObsGroup = {
+  key: string
+  calls: number
+  errors: number
+  inTokens: number
+  outTokens: number
+  /** 微美元整数：只在展示层除 1e6，别在这里转浮点。 */
+  costMicro: number
+  p50Ms: number
+  p95Ms: number
+}
+
+/** 时间序列的一个桶。后端会把空桶补齐，所以前端不需要自己补点。 */
+export type AIObsBucket = {
+  start: string
+  calls: number
+  errors: number
+  inTokens: number
+  outTokens: number
+  costMicro: number
+  p50Ms: number
+  p95Ms: number
+}
+
+export type AIObsSummary = {
+  from: string
+  to: string
+  calls: number
+  errors: number
+  /** 0..1 的比例，展示时走 pct()。 */
+  errorRate: number
+  inTokens: number
+  outTokens: number
+  costMicro: number
+  p50Ms: number
+  p95Ms: number
+  p99Ms: number
+  /** 只有流式且测得到的 llm span 参与；没有样本时是 0。 */
+  ttft50Ms: number
+  ttft95Ms: number
+  byKind: AIObsGroup[]
+  byModel: AIObsGroup[]
+  byTool: AIObsGroup[]
+  byTenant: AIObsGroup[]
+  byReason: AIObsGroup[]
+  buckets: AIObsBucket[]
+}
+
+export type AIObsKind = 'llm' | 'tool' | 'run' | 'approval'
+
+/**
+ * 一条 span。
+ *
+ * 所有用量/耗时字段都可能被 Go 的 omitempty 吞掉，所以除了必有的 few 之外都可选——
+ * 用 0 兜底会让「没测到 TTFT」显示成「首 token 0ms」，那是假数据。
+ */
+export type AIObsSpan = {
+  id: string
+  /** run id；没有 run 时是 session id。同一 trace 的 span 用它串起来。 */
+  traceId: string
+  kind: AIObsKind
+  name: string
+  start: string
+  durationMs: number
+  status: string
+  /** 归一化错误分类（rate_limit / timeout / auth / ...），只有失败才有。 */
+  reason?: string
+  /** 已截断到 200 字符；不含 prompt，通常是上游错误描述。 */
+  errorMsg?: string
+  tenant?: string
+  user?: string
+  sessionId?: string
+  provider?: string
+  model?: string
+  inTokens?: number
+  outTokens?: number
+  costMicro?: number
+  ttftMs?: number
+  /** 白名单键值（文件数 / 退出码这类），不含内容。 */
+  attrs?: Record<string, string>
+}
+
+/** 采集器自身状态：用来判断「是不是在丢数据」。 */
+export type AIObsStats = {
+  recorded: number
+  dropped: number
+  files: number
+  bytes: number
+  oldest?: string
+  lastError?: string
+}

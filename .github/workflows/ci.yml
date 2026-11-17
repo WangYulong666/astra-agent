@@ -53,7 +53,7 @@ jobs:
           TZ: Asia/Shanghai
         run: |
           set -o pipefail
-          if go test ./cmd/... ./internal/... -count=1 -timeout 600s 2>&1 | tee /tmp/gotest.log; then
+          if go test ./cmd/... ./internal/... -count=1 -shuffle=on -timeout 600s 2>&1 | tee /tmp/gotest.log; then
             exit 0
           fi
           # 失败时把失败用例做成 annotation。理由：job log 要 admin 权限才能下载，

@@ -5735,3 +5735,409 @@ kbd {
     min-height: 44px;
   }
 }
+
+/* ══ AI 可观测（自托管） ═══════════════════════════════════════════
+   与「可观测」（Langfuse）页并存。这一页的内容密度更高：概览 10 个数、
+   两张趋势、三张分组表、明细与瀑布。样式沿用 .card/.stat/.tbl，
+   这里只补它们没有的布局：KPI 栅格、纯 SVG 图表、瀑布行。
+
+   颜色一律取变量，方便 theme.css 整体替换；不引入图表库——
+   两张图的形状是固定的（柱 + 两条线），引一个库只为这点东西不值。 */
+
+.aiobs-toolbar {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.aiobs-toolbar-gap {
+  flex: 1 1 auto;
+}
+.aiobs-custom {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.aiobs-custom .input {
+  width: 186px;
+}
+
+.aiobs-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.aiobs-stat-sub {
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.aiobs-collector {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+/* 卡片头里带操作（tab / 说明）时用 flex，不然标题和按钮各占一行 */
+.aiobs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* ── 趋势图 ── */
+.aiobs-chart {
+  position: relative;
+}
+.aiobs-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.aiobs-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.aiobs-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.aiobs-legend .sw {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.aiobs-legend .sw.calls {
+  background: var(--accent);
+}
+.aiobs-legend .sw.errors {
+  background: var(--red);
+}
+.aiobs-legend .sw.p50 {
+  background: var(--green);
+}
+.aiobs-legend .sw.p95 {
+  background: var(--amber);
+}
+/* kind 色与瀑布条共用一套：LLM 蓝 / 工具绿 / 运行紫 / 审批琥珀。
+   修饰类必须带 kind- 前缀：`.approval` 在消息流里已有全局样式（padding + 边框），
+   直接写 `.approval` 会把这个 8px 的色块撑成一大块（第一版截图就是这样）。 */
+.aiobs-legend .sw.kind-llm,
+.aiobs-wf-bar.kind-llm {
+  background: var(--accent);
+}
+.aiobs-legend .sw.kind-tool,
+.aiobs-wf-bar.kind-tool {
+  background: var(--green);
+}
+.aiobs-legend .sw.kind-run,
+.aiobs-wf-bar.kind-run {
+  background: var(--accent-2);
+}
+.aiobs-legend .sw.kind-approval,
+.aiobs-wf-bar.kind-approval {
+  background: var(--amber);
+}
+
+.aiobs-axis-line {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.aiobs-bar-slot {
+  fill: var(--border);
+}
+.aiobs-bar.calls {
+  fill: var(--accent);
+  opacity: 0.78;
+}
+.aiobs-bar.errors {
+  fill: var(--red);
+}
+.aiobs-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.aiobs-line.p50 {
+  stroke: var(--green);
+}
+.aiobs-line.p95 {
+  stroke: var(--amber);
+}
+.aiobs-hover-line {
+  stroke: var(--t-border-strong, rgba(255, 255, 255, 0.28));
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.aiobs-axis-text {
+  fill: var(--muted);
+  font-size: 11px;
+  font-family: var(--mono);
+}
+.aiobs-tip {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  min-width: 168px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  background: var(--elev);
+  box-shadow: var(--shadow);
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-2);
+  pointer-events: none;
+  z-index: 2;
+}
+.aiobs-tip b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.aiobs-tip-time {
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 2px;
+}
+
+/* ── 分组 / 明细 ── */
+.aiobs-kindline {
+  padding: 8px 16px 10px;
+  border-bottom: 1px solid var(--border);
+}
+/* 卡片里的表不再套第二层边框 */
+.tbl-wrap.aiobs-flat {
+  border: none;
+  border-radius: 0;
+}
+.aiobs-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--border);
+}
+.aiobs-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px 0;
+}
+.aiobs-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--border-2);
+  border-radius: 999px;
+  background: var(--panel-2);
+  max-width: 320px;
+}
+.aiobs-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aiobs-chip-x {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+}
+.aiobs-chip-x:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+.aiobs-more {
+  display: flex;
+  justify-content: center;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+/* trace id 是 6+…+4 的短串，按钮默认会按空格换行，窄列里会断成两行 */
+.aiobs-trace {
+  white-space: nowrap;
+}
+.aiobs-empty {
+  align-items: center;
+  text-align: center;
+  padding: 30px 16px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.aiobs-empty .dim {
+  max-width: 520px;
+  line-height: 1.7;
+}
+
+/* 状态色：取消是琥珀不是红（不是故障），与 Langfuse 页的未知状态同理 */
+.dot-tag.warn {
+  color: var(--amber);
+  border-color: rgba(240, 181, 82, 0.28);
+  background: var(--amber-soft);
+}
+.kind-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 2px;
+  flex: none;
+}
+.kind-dot.kind-llm {
+  background: var(--accent);
+}
+.kind-dot.kind-tool {
+  background: var(--green);
+}
+.kind-dot.kind-run {
+  background: var(--accent-2);
+}
+.kind-dot.kind-approval {
+  background: var(--amber);
+}
+
+/* ── 瀑布 ──
+   三列栅格：名称（可缩进）/ 时间轴 / 耗时。轴与行必须用同一套列宽，
+   否则刻度与条形会对不上——这类错位在截图上很刺眼。 */
+.aiobs-wf-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+}
+.aiobs-wf-axis {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 64px;
+  gap: 8px;
+  height: 16px;
+  margin-bottom: 2px;
+}
+.aiobs-wf-axis-track {
+  position: relative;
+}
+.aiobs-wf-tick {
+  position: absolute;
+  top: 0;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+.aiobs-wf {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+.aiobs-wf-row {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 64px;
+  gap: 8px;
+  align-items: center;
+  min-height: 24px;
+}
+.aiobs-wf-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-2);
+  overflow: hidden;
+}
+.aiobs-wf-name .cell-cut {
+  max-width: none;
+}
+.aiobs-wf-track {
+  position: relative;
+  height: 16px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.aiobs-wf-bar {
+  position: absolute;
+  top: 2px;
+  height: 12px;
+  min-width: 2px;
+  border-radius: 3px;
+  opacity: 0.62;
+}
+.aiobs-wf-bar:hover {
+  opacity: 0.9;
+}
+.aiobs-wf-bar.err {
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+.aiobs-wf-bar.warn {
+  box-shadow: inset 0 0 0 1px var(--amber);
+}
+.aiobs-ttft {
+  position: absolute;
+  top: -2px;
+  width: 2px;
+  height: 16px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.72);
+}
+.aiobs-wf-ms {
+  text-align: right;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ── 窄屏 ──
+   767 是项目里的手机基线。这一页的难点是横向空间：KPI 降两列、
+   瀑布名称列收窄，时间轴仍然要能看出比例。 */
+@media (max-width: 1023px) {
+  .aiobs-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 767px) {
+  .aiobs-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .aiobs-custom {
+    width: 100%;
+  }
+  .aiobs-custom .input {
+    flex: 1 1 130px;
+    width: auto;
+  }
+  .aiobs-wf-axis,
+  .aiobs-wf-row {
+    grid-template-columns: 118px minmax(0, 1fr) 50px;
+  }
+  /* 窄屏的轨道只剩两百来像素，五个刻度会叠字；留 0/50/100 就够读比例 */
+  .aiobs-wf-tick.minor {
+    display: none;
+  }
+  .aiobs-tip {
+    min-width: 150px;
+  }
+}

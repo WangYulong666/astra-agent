@@ -71,6 +71,54 @@ func detectProtocol(path string) Protocol {
 	return ProtocolTransparent
 }
 
+// ── 首个内容 token 的识别 ─────────────────────────────────────
+//
+// 给观测用的旁路判断：这一行 SSE 是不是「模型开始吐出可见内容」的第一帧。
+// TTFT（首 token 耗时）是用户体感「卡不卡」的唯一指标，所以判据必须是
+// 「有内容」而不是「有响应」——OpenAI 的首帧常常是
+// {"delta":{"role":"assistant","content":null}}，Anthropic 的首帧是
+// message_start，两者都还没有任何内容，拿它们算 TTFT 会低得离谱。
+
+// firstContentEvent 只取判断首 token 需要的字段。
+type firstContentEvent struct {
+	Type string `json:"type"`
+	// OpenAI: choices[0].delta.content
+	Choices []struct {
+		Delta struct {
+			Content string `json:"content"`
+		} `json:"delta"`
+	} `json:"choices"`
+	// Anthropic Messages: content_block_delta + delta.text
+	Delta struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"delta"`
+}
+
+// sseFirstContent 判断一行 SSE 是否携带第一个「内容 token」。
+//
+// 两种协议都覆盖：
+//   - OpenAI 兼容：choices[].delta.content 非空；
+//   - Anthropic Messages：content_block_delta 且 delta.type=text_delta 且 text 非空。
+//     thinking_delta 不算内容——它不展示给用户，拿它算 TTFT 会虚高。
+func sseFirstContent(line []byte) bool {
+	payload, ok := sseData(line)
+	if !ok {
+		return false
+	}
+	var ev firstContentEvent
+	if err := json.Unmarshal([]byte(payload), &ev); err != nil {
+		// 上游偶尔插心跳/注释帧，解不出就当没有内容。
+		return false
+	}
+	for _, ch := range ev.Choices {
+		if ch.Delta.Content != "" {
+			return true
+		}
+	}
+	return ev.Type == "content_block_delta" && ev.Delta.Type == "text_delta" && ev.Delta.Text != ""
+}
+
 // ── Messages usage 解析 ───────────────────────────────────────
 //
 // 事件形状（流式）：

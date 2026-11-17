@@ -52,6 +52,14 @@ web-dev: ## 前端热更新（另开一个终端跑 make serve）
 test: ## 跑单元测试（不依赖 agent / 网络）
 	go test ./... -count=1 -timeout 120s
 
+.PHONY: flake
+flake: ## 稳定性巡检：-shuffle -count=3 -race（本地跑；CI 只带 -shuffle）
+	@echo "== flake: 乱序 + 重复 3 轮 + race（目的是逼出顺序依赖与时间假设）"
+	ASTRA_NO_SEATBELT=1 go test ./internal/aitelemetry/ ./internal/remotedesk/ \
+		./internal/relay/ ./internal/runner/ ./internal/obs/ ./internal/llm/ \
+		./internal/activity/ ./internal/insight/ ./internal/api/ ./internal/client/... \
+		./cmd/admin-cli/ -race -count=3 -shuffle=on -timeout 1800s
+
 .PHONY: e2e
 e2e: ## 端到端冒烟：起服务 → 向导 → 建会话 → 跑任务 → 完成
 	bash scripts/e2e.sh
