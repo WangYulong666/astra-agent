@@ -55,7 +55,7 @@ test: ## 跑单元测试（不依赖 agent / 网络）
 .PHONY: flake
 flake: ## 稳定性巡检：-shuffle -count=3 -race（本地跑；CI 只带 -shuffle）
 	@echo "== flake: 乱序 + 重复 3 轮 + race（目的是逼出顺序依赖与时间假设）"
-	ASTRA_NO_SEATBELT=1 go test ./internal/aitelemetry/ ./internal/remotedesk/ \
+	ASTRA_NO_SEATBELT=1 go test ./internal/aitelemetry/ ./internal/phone/ ./internal/remotedesk/ \
 		./internal/relay/ ./internal/runner/ ./internal/obs/ ./internal/llm/ \
 		./internal/activity/ ./internal/insight/ ./internal/api/ ./internal/client/... \
 		./cmd/admin-cli/ -race -count=3 -shuffle=on -timeout 1800s

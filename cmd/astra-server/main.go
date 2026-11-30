@@ -31,14 +31,16 @@ func main() {
 	}
 
 	var (
-		addr     = flag.String("addr", "127.0.0.1:7788", "监听地址")
-		dataDir  = flag.String("data", "", "数据目录（默认 ~/.astra/data）")
-		provider = flag.String("provider", "local", "沙箱 provider：local / applecontainer / cube")
-		agentCmd = flag.String("agent", "shell", `agent：shell（本地 acp-shell-agent）/ dsh / 自定义命令`)
-		policy   = flag.String("policy", "ask", "权限预设：ask（人工审批）/ workspace-write / allow-all / deny-all")
-		proxyBin = flag.String("proxy", "", "acp-proxy 路径，空则自动查找（internal/app 目前取默认解析，此 flag 保留兼容）")
-		cwd      = flag.String("cwd", "", "会话初始工作目录，空则用沙箱 workspace")
-		quiet    = flag.Bool("q", false, "只输出错误日志")
+		addr        = flag.String("addr", "127.0.0.1:7788", "监听地址")
+		dataDir     = flag.String("data", "", "数据目录（默认 ~/.astra/data）")
+		provider    = flag.String("provider", "local", "沙箱 provider：local / applecontainer / cube / device")
+		agentCmd    = flag.String("agent", "shell", `agent：shell（本地 acp-shell-agent）/ dsh / 自定义命令`)
+		policy      = flag.String("policy", "ask", "权限预设：ask（人工审批）/ workspace-write / allow-all / deny-all")
+		proxyBin    = flag.String("proxy", "", "acp-proxy 路径，空则自动查找（internal/app 目前取默认解析，此 flag 保留兼容）")
+		deviceURL   = flag.String("device-url", "", "手机 harness 地址（provider=device 必填），如 http://127.0.0.1:40100")
+		deviceToken = flag.String("device-token", "", "手机 harness 的 Bearer token")
+		cwd         = flag.String("cwd", "", "会话初始工作目录，空则用沙箱 workspace")
+		quiet       = flag.Bool("q", false, "只输出错误日志")
 
 		// ── 存储与治理 ──
 		storeKind = flag.String("store", "sqlite", "存储后端：sqlite / postgres / file（file 为 M1 旧实现，不支持租户与计费）")
@@ -108,6 +110,7 @@ func main() {
 	cfg := app.Config{
 		Addr: *addr, DataDir: dir, Logger: lg,
 		Provider: *provider, Agent: *agentCmd,
+		DeviceURL: *deviceURL, DeviceToken: *deviceToken,
 		AgentEnv: agentEnv.map0(), Policy: *policy, Cwd: *cwd,
 		StoreKind: *storeKind, DSN: *dsn, RequireAuth: *requireAu, Bootstrap: *bootstrapFlag,
 		LLMGateway: *llmGateway, LLMUpstream: *llmUpstr, LLMKey: *llmKey,

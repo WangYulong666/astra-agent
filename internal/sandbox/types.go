@@ -226,8 +226,10 @@ func New(name string, opts Options) (Provider, error) {
 		return NewAppleContainer(opts), nil
 	case "cube", "cubesandbox":
 		return NewCube(opts), nil
+	case "device", "phone":
+		return NewDevice(opts), nil
 	default:
-		return nil, fmt.Errorf("sandbox: 未知 provider %q（可选 local / applecontainer / cube）", name)
+		return nil, fmt.Errorf("sandbox: 未知 provider %q（可选 local / applecontainer / cube / device）", name)
 	}
 }
 
@@ -243,6 +245,11 @@ type Options struct {
 	CubeAPI string
 	// CubeToken CubeAPI 的鉴权凭据。
 	CubeToken string
+	// DeviceURL 是 phone harness 的地址（如 http://127.0.0.1:40100）。
+	// provider=device 时必填；手机端跑的 harness 见 internal/phone。
+	DeviceURL string
+	// DeviceToken 是 harness 的 Bearer token。空表示调试模式（harness 只允许回环）。
+	DeviceToken string
 	// Verbose 打开 provider 内部日志。
 	Verbose bool
 }

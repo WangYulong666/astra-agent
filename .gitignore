@@ -116,3 +116,6 @@ docs/iteration-review-*.md
 # clickhouse 的 part、pg 的 WAL 与登录账号哈希——体积大且绝不能进 git。
 deploy/vector/data/
 deploy/observability/data/
+
+# vitest 临时文件
+web/*.timestamp-*.mjs

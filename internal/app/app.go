@@ -55,8 +55,12 @@ type Config struct {
 	// DataDir 数据根：sqlite 库、沙箱工作区、价格表都在它下面。
 	DataDir string
 
-	// Provider 沙箱后端：local / applecontainer / cube。
+	// Provider 沙箱后端：local / applecontainer / cube / device。
 	Provider string
+	// DeviceURL 是手机 harness 地址（provider=device 时必填）。
+	DeviceURL string
+	// DeviceToken 是手机 harness 的 Bearer token。
+	DeviceToken string
 	// Agent agent 选择：shell / dsh / 自定义命令行。
 	Agent string
 	// AgentEnv 传给 agent 的环境变量（凭据走这里，不进进程全局环境）。
@@ -179,8 +183,10 @@ func New(cfg Config) (*Server, error) {
 	s.hub = eventbus.New()
 
 	prov, err := sandbox.New(cfg.Provider, sandbox.Options{
-		Root:     filepath.Join(cfg.DataDir, "sandboxes"),
-		ProxyBin: sandbox.ResolveProxyBin(""),
+		Root:        filepath.Join(cfg.DataDir, "sandboxes"),
+		ProxyBin:    sandbox.ResolveProxyBin(""),
+		DeviceURL:   cfg.DeviceURL,
+		DeviceToken: cfg.DeviceToken,
 	})
 	if err != nil {
 		st.Close()
