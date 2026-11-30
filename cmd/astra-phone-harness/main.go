@@ -18,12 +18,13 @@ import (
 
 func main() {
 	var (
-		addr    = flag.String("addr", "127.0.0.1:0", "监听地址")
-		root    = flag.String("root", "", "machine 根目录（默认用户缓存目录下 astra-phone）")
-		token   = flag.String("token", "", "鉴权 token；空 = 调试模式，只允许回环来源")
-		proxy   = flag.String("proxy", "", "acp-proxy 路径（默认可执行文件同目录）")
-		agent   = flag.String("agent", "acp-shell-agent", "默认 agent 命令，可含参数，按空格切分")
-		version = flag.String("version", "dev", "harness 版本号，出现在 /v1/probe 里")
+		addr     = flag.String("addr", "127.0.0.1:0", "监听地址")
+		root     = flag.String("root", "", "machine 根目录（默认用户缓存目录下 astra-phone）")
+		token    = flag.String("token", "", "鉴权 token；空 = 调试模式，只允许回环来源")
+		proxy    = flag.String("proxy", "", "acp-proxy 路径（默认可执行文件同目录）")
+		prootDir = flag.String("proot-dir", "", "proot 运行时目录（含 bin/proot 与 libexec/proot/loader）；空则用 <root>/proot")
+		agent    = flag.String("agent", "acp-shell-agent", "默认 agent 命令，可含参数，按空格切分")
+		version  = flag.String("version", "dev", "harness 版本号，出现在 /v1/probe 里")
 	)
 	flag.Parse()
 
@@ -32,6 +33,7 @@ func main() {
 		Root:     *root,
 		Token:    *token,
 		ProxyBin: *proxy,
+		ProotDir: *prootDir,
 		Version:  *version,
 		Logger:   log.New(os.Stderr, "astra-phone: ", log.LstdFlags),
 	}

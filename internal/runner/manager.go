@@ -43,6 +43,9 @@ type Config struct {
 	// Agent 沙箱内要跑的 agent。空则用 sandbox.DefaultAgentCommand()。
 	Agent  sandbox.AgentSpec
 	Policy PermissionPolicy
+	// Template 传给 provider 的模板名。local/apple/cube 忽略；device 用它选运行时
+	// （"proot:alpine" 表示 proot 档 + alpine rootfs，空表示原生）。
+	Template string
 
 	// CoalesceWindow 高频增量的合并窗口。0 用 50ms。
 	CoalesceWindow time.Duration
@@ -238,9 +241,10 @@ func (m *Manager) CreateSession(ctx context.Context, opts CreateSessionOptions) 
 	}
 
 	req := sandbox.CreateRequest{
-		ID:    id,
-		Agent: spec,
-		Token: opts.Token,
+		ID:       id,
+		Agent:    spec,
+		Token:    opts.Token,
+		Template: m.cfg.Template,
 	}
 	sb, err := m.cfg.Provider.Create(ctx, req)
 	if err != nil {

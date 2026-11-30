@@ -139,3 +139,105 @@ ai-obs: tool | execute | ok | 10ms | tenant=<租户>
 4. **会话持久化**：harness 重启后 machine 表不恢复（workspace 还在，acp-proxy 需重建）。
 5. **文件双向**：只能通过 exec 读写，没有 DocumentsProvider 那种宿主侧浏览。
 6. **真机未验**：全是模拟器。国产 ROM 的后台存活、`/sdcard` 行为、ABI 差异都要真机。
+
+---
+
+# 第二轮：proot 档 / 端口发布 / App 内嵌（2026-11-30）
+
+## 1. proot 档：手机上跑完整发行版
+
+新增接口：
+
+```
+GET  /v1/rootfs     列出已安装发行版 + proot 可用性/版本
+POST /v1/rootfs     {name, tarball|url, sha256, force} 安装（**必须给 sha256**）
+```
+
+`POST /v1/machines` 增加 `runtime` / `rootfs`：`{"runtime":"proot","rootfs":"alpine"}`。
+控制面通过 `-sandbox-template proot:alpine` 传下来（复用 `CreateRequest.Template`，
+不给所有 provider 长一个 device 专用参数）。
+
+### 实测（Android 14 arm64）
+
+```
+POST /v1/rootfs  {"name":"alpine","tarball":".../alpine.tgz","sha256":"041fa34a..."}
+→ {"name":"alpine","path":".../rootfs/alpine","bytes":8825364,"sha256":"041fa34a..."}
+
+GET /v1/rootfs → prootAvailable=true, prootVersion="... 5.1.107.102"
+
+POST /v1/machines {"id":"m-proot","runtime":"proot","rootfs":"alpine"} → 201, state=running
+
+POST /v1/machines/m-proot/exec {"cmd":["sh","-c","cat /etc/alpine-release; id; ls /"]}
+→ exit=0, stdout="3.20.3\nuid=0(root)...\nbin dev etc"
+```
+
+控制面侧同样闭环（`-sandbox-template proot:alpine` 建会话跑任务）：
+工具结果 `3.20.3\n0`，ai-obs 记到 `run`+`tool` 两条 span。
+
+### 三个必须知道的实现约束
+
+1. **proot + loader 必须放 `nativeLibraryDir`**，不能放 `filesDir`。
+   Android 10+ 的 `untrusted_app` 域对 `app_data_file` 没有 execute 权限
+   （`avc: denied { execute_no_trans }`），只能执行 `apk_data_file`（即 `lib*.so`）。
+   rootfs 本身是只读数据，放 filesDir 没问题。所以 harness 加了 `-proot-dir`。
+2. **agent 二进制要 bind 进 guest**：`acp-proxy` 在 rootfs 里起 agent 时，宿主路径不可见
+   （实测 `proot error: '/data/local/tmp/phone/acp-shell-agent' not found`）。
+   harness 自动把 agent 所在目录 `-b <dir>:/.astra/bin` 并改写 argv[0]。
+   ⚠️ `-b` **必须插在 guest 命令之前**——直接 append 会被当成 agent 的参数。
+3. **PATH 不会被虚拟化**：proot 档必须显式给 Linux 的 PATH，否则 guest 继承
+   Android 的 `/product/bin:...:/system/bin`，`ls`/`cat` 全 not found。
+
+安装侧的防护（都有单测）：sha256 先校验后解压；tar 条目拒绝绝对路径 / `..` / NUL / fifo；
+符号链接相对目标不得逃逸；借已落地符号链接写父路径也会被拒；临时目录解压后一次 `os.Rename` 原子落位；
+`force` 覆盖走「旧→.old → 新→正式 → 删 .old」，任意时刻都是完整版本。
+
+## 2. 端口发布：手机里跑的服务能被访问
+
+```
+GET    /v1/machines/{id}/ports         → {listens:[{port,pid,proc}], mappings:[...]}
+POST   /v1/machines/{id}/ports         {guestPort, hostPort?} → 映射
+DELETE /v1/machines/{id}/ports/{port}  → 204
+```
+
+- `listens` 从 `/proc/net/tcp{,6}` 读 LISTEN 的 socket inode，再扫 **该 machine 进程树**的
+  `/proc/<pid>/fd` 把 inode 映射回 pid。实测能扫到 `acp-proxy` 自己（41299）。
+- 发布只绑 **127.0.0.1**，绝不绑 `0.0.0.0`（手机上那等于对局域网开放）。
+- 转发用双向 `io.Copy` + `CloseWrite()` 半关闭，避免「客户端关写 → 服务端响应被截断」。
+
+实测：发布 guest:41299 → host:39755，从 Mac `adb forward` 后
+`curl http://127.0.0.1:18081/health` → **200**；DELETE 后 204。
+
+⚠️ 已知边界：`listens` 只覆盖**agent 进程树**。guest 里 daemonize 的进程会被 reparent 到 init，
+扫不到（但发布仍可用，只要知道端口号）。
+
+## 3. App 内嵌（`app-android`）
+
+- `PhoneSandboxService.kt`：前台服务（`specialUse` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`），
+  从 `nativeLibraryDir` 起 harness，解析 stdout 的 `harness listening on http://127.0.0.1:PORT`
+  写进 SharedPreferences，通知带「停止」。
+- `PhoneSandbox.kt`：MethodChannel `astra.phone/sandbox`：`start/stop/status/probe`；
+  网络调用走线程池，绝不在主线程。
+- Gradle：`buildPhoneHarness` 任务用 Go 交叉编译三个二进制，同时输出到 `assets/phone/`
+  与 `jniLibs/arm64-v8a/lib<name>.so`（后者才是可执行的），挂 `preBuild.dependsOn`；
+  `go` 不在 PATH 时只告警不失败。`keepDebugSymbols` 防 AGP strip。
+- 实测（模拟器）：装 APK → 起服务 → `adb forward` → `curl /v1/probe` 返回真实 JSON；
+  `ps` 可见 `libastra_harness.so` 的 PPID 是 App。
+
+## 4. 这轮踩到并修掉的问题（都在设备上复现过）
+
+| 现象 | 根因 | 修法 |
+|---|---|---|
+| 安装 alpine 失败「拒绝条目 "./"」 | `./` 是根目录条目，被当成空路径 | 识别 `errEmptyTarPath` 并跳过 |
+| `-proxy ./acp-proxy` 报 no such file | spawnProxy 把 cwd 切到 workspace | New 里统一转绝对路径 |
+| proot 可用但 `--version` 失败 | Termux proot 动态链接 libtalloc | 探测时带 `LD_LIBRARY_PATH` |
+| 版本显示 `_____ _____` | 取到 ASCII banner 首行 | 优先取含版本号的行 |
+| `agent not found (root=...)` | agent 在宿主，guest 看不见 | 自动 `-b <dir>:/.astra/bin` |
+| `-b` 被当成 agent 参数 | 追加到命令之后 | 插到 guest 命令之前 |
+| `runtime` 回显为空 | create 时没写 `info.Runtime` | 补赋值 |
+
+## 5. 仍未做
+
+- UDP 端口、非回环暴露。
+- rootfs 不还原 uid/gid/mtime/xattr（无 root 做不了）。
+- 开机自启、电池优化白名单引导。
+- 真机（国产 ROM 后台存活、功耗、`/sdcard` 差异）。

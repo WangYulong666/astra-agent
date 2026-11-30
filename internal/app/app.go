@@ -61,6 +61,8 @@ type Config struct {
 	DeviceURL string
 	// DeviceToken 是手机 harness 的 Bearer token。
 	DeviceToken string
+	// SandboxTemplate 是传给 provider 的模板名（device 用它选运行时，如 proot:alpine）。
+	SandboxTemplate string
 	// Agent agent 选择：shell / dsh / 自定义命令行。
 	Agent string
 	// AgentEnv 传给 agent 的环境变量（凭据走这里，不进进程全局环境）。
@@ -293,6 +295,7 @@ func New(cfg Config) (*Server, error) {
 		Hub:              s.hub,
 		Agent:            spec,
 		Policy:           runner.PolicyByName(cfg.Policy),
+		Template:         cfg.SandboxTemplate,
 		Logger:           lg,
 		Creds:            creds,
 		Egress:           egCtl,

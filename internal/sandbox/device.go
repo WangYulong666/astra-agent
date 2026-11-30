@@ -210,11 +210,16 @@ func (p *deviceProvider) Create(ctx context.Context, req CreateRequest) (Sandbox
 	if err := validateID(req.ID); err != nil {
 		return nil, err
 	}
+	// Template 用来选运行时："" 或 "default" = 原生；"proot:alpine" = proot 档 + alpine；
+	// 单独一个词（如 "alpine"）按 rootfs 名理解，也走 proot。
+	rt, rootfs := parseTemplate(req.Template)
 	payload := phone.CreateMachineRequest{
-		ID:    req.ID,
-		Agent: req.Agent.Command,
-		Env:   req.Agent.Env,
-		Token: req.Token,
+		ID:      req.ID,
+		Agent:   req.Agent.Command,
+		Env:     req.Agent.Env,
+		Token:   req.Token,
+		Runtime: rt,
+		Rootfs:  rootfs,
 		// Workspace 故意留空：req.Workspace 是控制面宿主（Mac/服务器）上的路径，
 		// 手机上并不存在。workspace 由手机侧 harness 按自己的根目录分配，
 		// 传过去只会让 harness 试图在手机上创建一个不存在的绝对路径。
@@ -438,3 +443,21 @@ var (
 	_ Sandbox      = (*deviceSandbox)(nil)
 	_ fmt.Stringer = (*deviceProvider)(nil)
 )
+
+// parseTemplate 把模板名翻成 runtime/rootfs。
+//
+// 为什么复用 Template 而不是新加字段：CreateRequest 已经有这个口子，上层（runner）
+// 只需要透传一个字符串就能选档，不必让所有 provider 都长出一个 device 专用参数。
+func parseTemplate(t string) (runtime, rootfs string) {
+	t = strings.TrimSpace(t)
+	if t == "" || t == "default" || t == "native" {
+		return phone.RuntimeNative, ""
+	}
+	if rest, ok := strings.CutPrefix(t, "proot:"); ok {
+		return phone.RuntimeProot, strings.TrimSpace(rest)
+	}
+	if strings.HasPrefix(t, "native:") {
+		return phone.RuntimeNative, ""
+	}
+	return phone.RuntimeProot, t
+}

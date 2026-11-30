@@ -39,6 +39,7 @@ func main() {
 		proxyBin    = flag.String("proxy", "", "acp-proxy 路径，空则自动查找（internal/app 目前取默认解析，此 flag 保留兼容）")
 		deviceURL   = flag.String("device-url", "", "手机 harness 地址（provider=device 必填），如 http://127.0.0.1:40100")
 		deviceToken = flag.String("device-token", "", "手机 harness 的 Bearer token")
+		sbxTemplate = flag.String("sandbox-template", "", `provider 模板：device 下 "proot:alpine" 表示 proot 档 + alpine rootfs，空表示原生`)
 		cwd         = flag.String("cwd", "", "会话初始工作目录，空则用沙箱 workspace")
 		quiet       = flag.Bool("q", false, "只输出错误日志")
 
@@ -110,7 +111,7 @@ func main() {
 	cfg := app.Config{
 		Addr: *addr, DataDir: dir, Logger: lg,
 		Provider: *provider, Agent: *agentCmd,
-		DeviceURL: *deviceURL, DeviceToken: *deviceToken,
+		DeviceURL: *deviceURL, DeviceToken: *deviceToken, SandboxTemplate: *sbxTemplate,
 		AgentEnv: agentEnv.map0(), Policy: *policy, Cwd: *cwd,
 		StoreKind: *storeKind, DSN: *dsn, RequireAuth: *requireAu, Bootstrap: *bootstrapFlag,
 		LLMGateway: *llmGateway, LLMUpstream: *llmUpstr, LLMKey: *llmKey,

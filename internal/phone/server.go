@@ -49,6 +49,13 @@ type Config struct {
 	// Agent 是默认 agent 命令，如 ["acp-shell-agent"]。
 	Agent   []string
 	Version string
+	// ProotDir 是 proot 运行时的目录（含 bin/proot、libexec/proot/loader、lib/*.so）。
+	//
+	// 为什么需要单独配：Android 10+ 的真实 App 域（untrusted_app）**不能 execve
+	// app_data_file**（avc denied execute_no_trans），只能执行 nativeLibraryDir 里的
+	// `lib*.so`。所以 rootfs 放 filesDir（只读文件），proot 与 loader 必须放 lib 目录。
+	// 空则退回 <Root>/proot（adb 调试场景够用）。
+	ProotDir string
 	// MaxOutputBytes 是 exec 单条流（stdout / stderr 各自）的输出上限。
 	MaxOutputBytes int
 	Logger         *log.Logger
@@ -81,6 +88,8 @@ type instance struct {
 	agent     []string
 	env       map[string]string
 	token     string
+	runtime   string
+	rootfs    string
 
 	// ready 在首次启动尝试（成功或失败）后关闭，供并发 Create 等待。
 	ready    chan struct{}
@@ -123,6 +132,15 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.ProxyBin == "" {
 		cfg.ProxyBin = findProxyBin()
+	}
+	// 一律转绝对路径：spawnProxy 会把 cwd 切到 workspace，相对路径在那之后就找不到了
+	// （实测 `-proxy ./acp-proxy` 必报 fork/exec: no such file or directory）。
+	// agent 同理——它由 acp-proxy 在 workspace 里拉起。
+	cfg.ProxyBin = absIfExists(cfg.ProxyBin)
+	if len(cfg.Agent) > 0 {
+		if p := absIfExists(cfg.Agent[0]); p != "" {
+			cfg.Agent[0] = p
+		}
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = log.New(os.Stderr, "astra-phone: ", log.LstdFlags)
@@ -203,6 +221,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE "+PathMachines+"/{id}", s.handleDelete)
 	mux.HandleFunc("POST "+PathMachines+"/{id}"+PathExecSuffix, s.handleExec)
 	mux.HandleFunc("GET "+PathMachines+"/{id}"+PathACP, s.handleACP)
+	mux.HandleFunc("GET "+PathRootfs, s.handleRootfsList)
+	mux.HandleFunc("POST "+PathRootfs, s.handleRootfsInstall)
+	mux.HandleFunc("GET "+PathMachines+"/{id}"+PathPorts, s.handlePorts)
+	mux.HandleFunc("POST "+PathMachines+"/{id}"+PathPorts, s.handlePublishPort)
+	mux.HandleFunc("DELETE "+PathMachines+"/{id}"+PathPorts+"/{port}", s.handleUnpublishPort)
 	return s.auth(mux)
 }
 
@@ -475,15 +498,29 @@ func (s *Server) startInstance(in *instance, req CreateMachineRequest) error {
 		env[k] = v
 	}
 
+	rt := req.Runtime
+	if rt == "" {
+		rt = RuntimeNative
+	}
+	if err := s.validateRuntime(rt, req.Rootfs); err != nil {
+		return err
+	}
+
 	s.mu.Lock()
 	in.workspace = ws
 	in.agent = agent
+	in.runtime = rt
+	in.rootfs = req.Rootfs
 	in.env = env
 	in.token = tok
 	in.info.Workspace = ws
 	in.info.Token = tok
 	in.info.State = StateRunning
 	in.info.LastError = ""
+	// 回显实际生效的运行时：排障时「这台机器到底是 proot 还是原生」必须能直接看到，
+	// 不能靠调用方自己记着传了什么。
+	in.info.Runtime = rt
+	in.info.Rootfs = req.Rootfs
 	s.mu.Unlock()
 
 	if err := s.spawnProxy(in, 0); err != nil {
@@ -515,7 +552,13 @@ func (s *Server) spawnProxy(in *instance, excludePort int) error {
 		"-token", tok,
 		"-cwd", ws,
 	}
-	if line := strings.Join(agent, " "); line != "" {
+	// proot 机器上 agent 也要跑进 rootfs，命令行由 wrapAgentLine 拼（见 proot.go）。
+	// acp-proxy 按空格切分这个参数，所以任何路径都不能带空格。
+	line, err := s.wrapAgentLine(in, agent)
+	if err != nil {
+		return err
+	}
+	if line != "" {
 		args = append(args, "-agent", line)
 	}
 
@@ -630,11 +673,7 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.mu.Lock()
-	ws := in.workspace
-	s.mu.Unlock()
-
-	res, err := s.runExec(r.Context(), ws, req)
+	res, err := s.runExec(r.Context(), in, req)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -642,7 +681,8 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (s *Server) runExec(parent context.Context, workspace string, req ExecRequest) (ExecResult, error) {
+func (s *Server) runExec(parent context.Context, in *instance, req ExecRequest) (ExecResult, error) {
+	workspace := in.workspace
 	timeout := defaultExecTimeout
 	if req.TimeoutMS > 0 {
 		timeout = time.Duration(req.TimeoutMS) * time.Millisecond
@@ -663,9 +703,17 @@ func (s *Server) runExec(parent context.Context, workspace string, req ExecReque
 	}
 
 	start := time.Now()
-	cmd := exec.CommandContext(ctx, req.Cmd[0], req.Cmd[1:]...)
+	// 运行时包装（native 原样 / proot 套 rootfs）。实现在 proot.go，这里不关心细节。
+	argv, extraEnv, err := s.wrapCommand(in, req.Cmd)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "HOME="+workspace)
+	for k, v := range extraEnv {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
 	for k, v := range req.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
@@ -899,4 +947,16 @@ func executableOnDevice(name string) bool {
 	}
 	_, err := exec.LookPath(name)
 	return err == nil
+}
+
+// absIfExists 把相对路径转成绝对路径；转不了就原样返回（交给后续报错）。
+func absIfExists(p string) string {
+	if p == "" || filepath.IsAbs(p) {
+		return p
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	return abs
 }

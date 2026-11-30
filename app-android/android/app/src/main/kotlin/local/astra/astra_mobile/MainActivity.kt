@@ -24,6 +24,11 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             NativeBridge.NETWORK_CHANNEL
         ).setStreamHandler(NetworkMonitor(applicationContext))
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PhoneSandbox.CHANNEL
+        ).setMethodCallHandler(PhoneSandbox(this))
     }
 
     override fun onRequestPermissionsResult(

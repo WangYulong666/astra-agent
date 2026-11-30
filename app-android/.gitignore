@@ -43,3 +43,12 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# 手机侧 harness 三件套：构建时由 buildPhoneHarness 交叉编译生成，二进制不进 git。
+# 只保留目录占位 .gitkeep。
+/android/app/src/main/assets/phone/*
+!/android/app/src/main/assets/phone/.gitkeep
+
+# 同上：nativeLibraryDir 用的 lib*.so 也是 buildPhoneHarness 产物。
+/android/app/src/main/jniLibs/arm64-v8a/*
+!/android/app/src/main/jniLibs/arm64-v8a/.gitkeep

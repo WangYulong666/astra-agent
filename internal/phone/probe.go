@@ -105,27 +105,37 @@ func probeExecDirs(root string) []ExecProbe {
 	return out
 }
 
-// probeProot 查 proot 是否存在且真的能跑。Distros 从 <root>/rootfs/* 目录名推断。
+// probeProot 查 proot 是否存在且真的能跑。先看 harness 约定目录
+// <root>/proot/bin/proot（proot 档唯一认可的位置），再退回 PATH。
+// Distros 从 <root>/rootfs/* 目录名推断，跳过安装中间态。
 func probeProot(root string) ProotInfo {
 	info := ProotInfo{}
-	if p, err := exec.LookPath("proot"); err == nil {
-		info.Path = p
+	bin := filepath.Join(root, "proot", "bin", "proot")
+	if st, err := os.Stat(bin); err != nil || st.IsDir() || st.Mode()&0o111 == 0 {
+		bin = ""
+		if p, err := exec.LookPath("proot"); err == nil {
+			bin = p
+		}
+	}
+	if bin != "" {
+		info.Path = bin
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		c := exec.CommandContext(ctx, p, "--version")
+		c := exec.CommandContext(ctx, bin, "--version")
 		if _, err := c.CombinedOutput(); err == nil {
 			info.Available = true
 		} else {
 			info.Reason = "proot 存在但无法执行: " + err.Error()
 		}
 	} else {
-		info.Reason = "PATH 里没有 proot"
+		info.Reason = "找不到 proot：既没有 " + filepath.Join(root, "proot", "bin", "proot") + "，PATH 里也没有"
 	}
 
 	rf := filepath.Join(root, "rootfs")
 	if entries, err := os.ReadDir(rf); err == nil {
 		for _, e := range entries {
-			if e.IsDir() {
+			// `.tmp-*` / `.old-*` 是安装中间态，不是可用的发行版。
+			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
 				info.Distros = append(info.Distros, e.Name())
 			}
 		}

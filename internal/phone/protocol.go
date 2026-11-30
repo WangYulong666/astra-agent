@@ -25,13 +25,23 @@ import "time"
 
 // 协议路径。
 const (
-	PathProbe       = "/v1/probe"
-	PathMachines    = "/v1/machines"
-	PathMachineFmt  = "/v1/machines/" // 拼接 id
-	PathExecSuffix  = "/exec"
-	PathACP         = "/acp"
+	PathProbe      = "/v1/probe"
+	PathMachines   = "/v1/machines"
+	PathMachineFmt = "/v1/machines/" // 拼接 id
+	PathExecSuffix = "/exec"
+	PathACP        = "/acp"
+	PathPorts      = "/ports"
+	// PathRootfs 是 rootfs 管理入口（安装 / 列表），不挂在 machine 下：
+	// 一个 rootfs 可以被多个 machine 复用，生命周期本来就更长。
+	PathRootfs      = "/v1/rootfs"
 	PathPauseSuffix = "/pause"
 	PathResume      = "/resume"
+)
+
+// Runtime 取值。native 直接跑 Android 内核；proot 跑发行版 rootfs。
+const (
+	RuntimeNative = "native"
+	RuntimeProot  = "proot"
 )
 
 // Machine 状态。
@@ -96,6 +106,9 @@ type Machine struct {
 	CreatedAt time.Time `json:"createdAt"`
 	Detail    string    `json:"detail,omitempty"`
 	LastError string    `json:"lastError,omitempty"`
+	// Runtime / Rootfs 回显实际生效的运行时，排障时不用猜。
+	Runtime string `json:"runtime,omitempty"`
+	Rootfs  string `json:"rootfs,omitempty"`
 }
 
 // CreateMachineRequest 建 machine。Agent 为空则用 harness 的默认命令。
@@ -105,6 +118,10 @@ type CreateMachineRequest struct {
 	Env       map[string]string `json:"env,omitempty"`
 	Workspace string            `json:"workspace,omitempty"`
 	Token     string            `json:"token,omitempty"`
+	// Runtime 空 = native。proot 时必须同时给 Rootfs。
+	Runtime string `json:"runtime,omitempty"`
+	// Rootfs 是 /v1/rootfs 里已安装的发行版名（如 alpine）。
+	Rootfs string `json:"rootfs,omitempty"`
 }
 
 // ExecRequest 同步执行一条命令。
@@ -133,4 +150,69 @@ type MachineList struct {
 // ErrorResponse 是统一错误体。
 type ErrorResponse struct {
 	Error string `json:"error"`
+}
+
+// ── rootfs（proot 档）─────────────────────────────────────────
+
+// RootfsInfo 是一个已安装的发行版。
+type RootfsInfo struct {
+	Name        string    `json:"name"`
+	Path        string    `json:"path"`
+	Bytes       int64     `json:"bytes"`
+	InstalledAt time.Time `json:"installedAt"`
+	// SHA256 是安装时校验过的包摘要；空表示安装时没给（老数据）。
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// RootfsList 是 /v1/rootfs 的响应。
+type RootfsList struct {
+	Rootfs []RootfsInfo `json:"rootfs"`
+	// ProotAvailable 为 false 时下面两个字段说明原因，前端据此告诉用户"这一档现在用不了"。
+	ProotAvailable bool   `json:"prootAvailable"`
+	ProotVersion   string `json:"prootVersion,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	RootfsDir      string `json:"rootfsDir,omitempty"`
+}
+
+// InstallRootfsRequest 安装一个发行版。
+//
+// 两种来源二选一：Tarball 是本机路径（App 自己下载后传入），URL 由 harness 下载。
+// 两种都必须给 SHA256——rootfs 是会被当成根目录用的东西，不校验等于把手机交给网络。
+type InstallRootfsRequest struct {
+	Name    string `json:"name"`
+	Tarball string `json:"tarball,omitempty"`
+	URL     string `json:"url,omitempty"`
+	SHA256  string `json:"sha256"`
+	// Force 覆盖同名已安装版本（默认拒绝，避免把正在用的根换掉）。
+	Force bool `json:"force,omitempty"`
+}
+
+// ── 端口发布 ──────────────────────────────────────────────────
+
+// Listen 是 guest 进程树里实际在监听的端口。
+type Listen struct {
+	Port int    `json:"port"`
+	PID  int    `json:"pid,omitempty"`
+	Proc string `json:"proc,omitempty"`
+}
+
+// PortMapping 是一条已发布的映射：手机回环 HostPort → guest 的 GuestPort。
+type PortMapping struct {
+	MachineID string `json:"machineId"`
+	HostPort  int    `json:"hostPort"`
+	GuestPort int    `json:"guestPort"`
+	Protocol  string `json:"protocol"`
+}
+
+// PortList 是 GET /v1/machines/{id}/ports 的响应。
+type PortList struct {
+	// Listens 是这个 machine 的进程树里真实在听的端口（从 /proc 读，不是猜）。
+	Listens  []Listen      `json:"listens"`
+	Mappings []PortMapping `json:"mappings"`
+}
+
+// PublishPortRequest 发布一个端口。HostPort 为 0 时自动分配。
+type PublishPortRequest struct {
+	GuestPort int `json:"guestPort"`
+	HostPort  int `json:"hostPort,omitempty"`
 }

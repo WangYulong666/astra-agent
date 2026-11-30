@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'bridge.dart';
+import 'phone_sandbox.dart';
 import 'server_setup_page.dart';
 import 'theme.dart';
 import 'web_view_page.dart';
@@ -23,6 +24,30 @@ Future<void> main() async {
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(kOverlayStyle);
   runApp(const AstraApp());
+  // 已配好控制面的设备：随 App 启动把手机沙箱拉起来（best effort，失败不影响壳）。
+  unawaited(_autoStartPhoneSandbox());
+}
+
+/// 开机自启：只有「已经连过控制面」的 App 才启动沙箱，
+/// 首启引导页不做任何后台动作，避免在用户还没同意前弹通知权限。
+Future<void> _autoStartPhoneSandbox() async {
+  if (!Platform.isAndroid) return;
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String url = prefs.getString(kServerUrlKey) ?? '';
+    if (url.isEmpty) return;
+    final PhoneSandboxStatus status = await PhoneSandbox.status();
+    if (status.running) return;
+    final PhoneSandboxStatus started = await PhoneSandbox.start();
+    if (!started.running) {
+      // 沙箱是可选的：没起来（未打包/权限被拒）静默返回，用户仍可用主流程。
+      debugPrint('phone sandbox not started: ${started.state} ${started.lastError ?? ''}');
+    }
+  } on PhoneSandboxException catch (e) {
+    debugPrint('phone sandbox unavailable: $e');
+  } on Object catch (e) {
+    debugPrint('phone sandbox start failed: $e');
+  }
 }
 
 class AstraApp extends StatelessWidget {

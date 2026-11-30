@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'phone_sandbox.dart';
 import 'theme.dart';
 import 'web_view_page.dart';
 import 'widgets/splash_view.dart';
@@ -155,6 +157,20 @@ class _ServerSetupPageState extends State<ServerSetupPage> {
                 onPressed: _saving ? null : _save,
                 child: Text(_saving ? '保存中…' : '连接'),
               ),
+              if (Platform.isAndroid) ...<Widget>[
+                const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.center,
+                  child: TextButton.icon(
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => const _PhoneSandboxDialog(),
+                    ),
+                    icon: const Icon(Icons.memory_outlined, size: 18),
+                    label: const Text('手机沙箱'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -177,4 +193,156 @@ String? normalizeUrl(String raw) {
     return null;
   }
   return input;
+}
+
+/// 手机沙箱的最小面板：启/停前台服务、看地址、打一次 /v1/probe。
+///
+/// 刻意不做自动刷新与后台监听——harness 是调试/运维用的，状态变化由用户手动点。
+class _PhoneSandboxDialog extends StatefulWidget {
+  const _PhoneSandboxDialog();
+
+  @override
+  State<_PhoneSandboxDialog> createState() => _PhoneSandboxDialogState();
+}
+
+class _PhoneSandboxDialogState extends State<_PhoneSandboxDialog> {
+  PhoneSandboxStatus _status = PhoneSandboxStatus.unknown;
+  String? _probe;
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } on PhoneSandboxException catch (e) {
+      if (mounted) setState(() => _error = '${e.code}: ${e.message}');
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _refresh() => _run(() async {
+        final PhoneSandboxStatus status = await PhoneSandbox.status();
+        if (mounted) setState(() => _status = status);
+      });
+
+  Future<void> _toggle() => _run(() async {
+        final PhoneSandboxStatus status =
+            _status.running ? await PhoneSandbox.stop() : await PhoneSandbox.start();
+        if (mounted) {
+          setState(() {
+            _status = status;
+            _probe = null;
+          });
+        }
+      });
+
+  Future<void> _probeOnce() => _run(() async {
+        final String? raw = await PhoneSandbox.probe();
+        if (mounted) setState(() => _probe = raw ?? '（服务未运行，未发起探测）');
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final PhoneSandboxStatus status = _status;
+    final TextStyle mono = const TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 11.5,
+      height: 1.45,
+    );
+    return AlertDialog(
+      scrollable: true,
+      title: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(
+            status.running ? Icons.circle : Icons.circle_outlined,
+            size: 10,
+            color: status.running ? Colors.greenAccent : Colors.white38,
+          ),
+          const SizedBox(width: 8),
+          const Text('手机沙箱'),
+        ],
+      ),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(status.running ? '运行中' : '未运行（${status.state}）'),
+          const SizedBox(height: 6),
+          SelectableText(
+            status.url.isEmpty ? 'URL：（尚无）' : 'URL：${status.url}',
+            style: mono,
+          ),
+          SelectableText(
+            'pid：${status.pid == 0 ? '-' : status.pid}'
+            '${status.port == 0 ? '' : ' · 端口 ${status.port}'}',
+            style: mono,
+          ),
+          if (status.lastError != null) ...<Widget>[
+            const SizedBox(height: 8),
+            SelectableText(
+              '上次错误：${status.lastError}',
+              style: mono.copyWith(color: Colors.orangeAccent),
+            ),
+          ],
+          if (_error != null) ...<Widget>[
+            const SizedBox(height: 8),
+            SelectableText(
+              _error!,
+              style: mono.copyWith(color: Colors.redAccent),
+            ),
+          ],
+          if (_probe != null) ...<Widget>[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: SelectableText(_probe!, style: mono),
+            ),
+          ],
+          if (_busy) ...<Widget>[
+            const SizedBox(height: 12),
+            const LinearProgressIndicator(minHeight: 2),
+          ],
+        ],
+      ),
+      actions: <Widget>[
+        IconButton(
+          tooltip: '刷新状态',
+          onPressed: _busy ? null : _refresh,
+          icon: const Icon(Icons.refresh, size: 20),
+        ),
+        TextButton(
+          onPressed: _busy ? null : _toggle,
+          child: Text(status.running ? '停止' : '启动'),
+        ),
+        FilledButton(
+          onPressed: (_busy || !status.running) ? null : _probeOnce,
+          child: const Text('探测'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
 }

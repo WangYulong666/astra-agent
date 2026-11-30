@@ -139,8 +139,18 @@ Flutter (astra_mobile)
 1. **rootfs 必须由 App 自己解压**。
    我用 root 解压后再 chown，跑不起来：文件属主 root、SELinux 上下文是 `app_data_file:s0`（**缺 categories**），app 域带 categories → MLS 检查失败 → `Permission denied`。
    正确做法：tar 包随 APK 或首次下载，**在 app 进程里解压到 `filesDir`**，属主和上下文自动正确。
-2. **二进制放 `filesDir`，不能放 `/sdcard`**。
-   实测 `/sdcard/astra-cli` 执行报 `Permission denied`（共享存储 noexec）。App 私有目录实测可执行（`/data/user/0/<pkg>/` 跑通 Go 二进制，targetSdk 34 与 36 均可）。
+2. **二进制只能放 `nativeLibraryDir`（这一条我一开始判断错了，已更正）**。
+   - `/sdcard` 不可执行（实测 `can't execute: Permission denied`）——这条一直成立。
+   - **`filesDir`（`app_data_file`）在真实 App 域里也不可执行**：实测
+     `avc: denied { execute_no_trans } ... scontext=u:r:untrusted_app ... tcontext=u:object_r:app_data_file`，
+     `ProcessBuilder` 直接 `error=13, Permission denied`。
+   - **之前的「App 私有目录可以 exec」是假阳性**：那次是用 `run-as` 测的，域是 `runas_app`，
+     它对 `app_data_file` 有 execute 权限；真实 App 是 `untrusted_app`，没有。
+   - 正解：ELF 打成 `lib/arm64-v8a/lib<name>.so`，运行时用 `nativeLibraryDir` 里的路径
+     （`apk_data_file` 允许 exec）。需要 `android:extractNativeLibs="true"` + `useLegacyPackaging=true`，
+     并用 `keepDebugSymbols` 防止 AGP 把 Go 二进制当动态库 strip。
+   - 推论：**rootfs 可以放 filesDir（只读数据），但 proot 与 loader 必须放 nativeLibraryDir**，
+     所以 harness 的 proot 目录要用 `-proot-dir` 显式指过去（默认 `<Root>/proot` 只适合 adb 调试）。
 3. **proot 的 loader 路径要显式给**。
    Termux 版 proot 默认找 `<自身>/../libexec/proot/loader`，脱离 Termux 目录结构就会 `execve("/bin/sh"): No such file or directory`。用 `PROOT_LOADER` 显式指定。
 4. **PATH 不会被虚拟化**。
