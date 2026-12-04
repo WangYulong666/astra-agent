@@ -25,6 +25,7 @@ import (
 	"github.com/WangYulong666/astra-agent/internal/capability"
 	"github.com/WangYulong666/astra-agent/internal/collab"
 	"github.com/WangYulong666/astra-agent/internal/connector"
+	"github.com/WangYulong666/astra-agent/internal/device"
 	"github.com/WangYulong666/astra-agent/internal/distill"
 	"github.com/WangYulong666/astra-agent/internal/doclib"
 	"github.com/WangYulong666/astra-agent/internal/egress"
@@ -96,6 +97,9 @@ type Config struct {
 	Docs doclib.Library
 	// Remote 是远程桌面（手机看/控电脑）。nil 时回 503。
 	Remote remotedesk.Manager
+	// Devices 是手机/宿主设备注册表（多机模式）。nil 表示未启用，
+	// 设备接口返回 503 而不是崩。
+	Devices device.Manager
 	// Tunnel 返回外网中继隧道状态；nil 表示没配 ASTRA_RELAY_URL。
 	Tunnel func() relay.TunnelStats
 	// Telemetry 是自托管 AI 可观测（每次模型/工具调用一条 span）。
@@ -269,6 +273,18 @@ func Handler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("POST /v1/remote/sessions/{id}/actions", h.authed(h.remoteAction, auth.ActionSessionCreate))
 	// 中继隧道状态：手机在外网时连的是 relay，运维/排障要能一眼看到。
 	mux.HandleFunc("GET /v1/remote/tunnel", h.authed(h.remoteTunnel, auth.ActionSessionRead))
+
+	// ── 设备注册表（多机模式的算力宿主）────────────────────────
+	// 权限复用现有动作，不新增权限常量：看列表/单台算 sandbox:read，
+	// 登记/改/移除/立刻探测算 sandbox:manage（探测会写回快照并真的打一次设备，
+	// 成员不该能拿它当压力工具）。
+	// 归属（跨租户）由 handler 用 principal.TenantID 校验，不靠权限。
+	mux.HandleFunc("GET /v1/admin/devices", h.authed(h.listDevices, auth.ActionSandboxRead))
+	mux.HandleFunc("POST /v1/admin/devices", h.authed(h.addDevice, auth.ActionSandboxManage))
+	mux.HandleFunc("GET /v1/admin/devices/{id}", h.authed(h.getDevice, auth.ActionSandboxRead))
+	mux.HandleFunc("PATCH /v1/admin/devices/{id}", h.authed(h.patchDevice, auth.ActionSandboxManage))
+	mux.HandleFunc("DELETE /v1/admin/devices/{id}", h.authed(h.deleteDevice, auth.ActionSandboxManage))
+	mux.HandleFunc("POST /v1/admin/devices/{id}/refresh", h.authed(h.refreshDevice, auth.ActionSandboxManage))
 
 	// ── 文档模块（只读，随二进制分发）────────────────────────────
 	mux.HandleFunc("GET /v1/docs", h.authed(h.listDocs, auth.ActionSessionRead))

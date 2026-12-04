@@ -105,4 +105,12 @@ var knownCommands = []CommandSpec{
 	{"admin-cli", "aiobs stats", `admin-cli aiobs stats`, "采集器状态（Recorded/Dropped/Files/Bytes/Oldest）", []string{"trace"}},
 
 	{"admin-cli", "memory stats", `admin-cli memory stats [--tenant ID]`, "记忆只读统计（集合级，不含内容）", []string{"memory"}},
+
+	// 设备注册表（多机模式的算力宿主）。不挂能力开关：注册表随控制面启动即装配，
+	// 没有「缺了某个 env 就不可用」的语义——未启用时接口回 503，由服务端自己说。
+	{"admin-cli", "device list", `admin-cli device list`, "设备注册表列表（在线/负载/proot/最后探测/最近错误）", nil},
+	{"admin-cli", "device add", `admin-cli device add --name N --url URL [--token T] [--label k=v] [--max-machines N]`, "登记宿主设备（登记后立刻探测一次）", nil},
+	{"admin-cli", "device show", `admin-cli device show <id>`, "单台设备详情（含能力快照与标签）", nil},
+	{"admin-cli", "device rm", `admin-cli device rm <id> [--yes]`, "从注册表移除设备", nil},
+	{"admin-cli", "device refresh", `admin-cli device refresh <id>`, "立刻探测一次并刷新在线状态与负载", nil},
 }

@@ -170,6 +170,14 @@ var codeRoutes = []string{
 	"GET /v1/admin/ai-obs/traces/{traceID}",
 	"GET /v1/admin/ai-obs/stats",
 
+	// 设备注册表（多机模式）：按 principal 的 tenant 过滤，token 绝不回显
+	"GET /v1/admin/devices",
+	"POST /v1/admin/devices",
+	"GET /v1/admin/devices/{id}",
+	"PATCH /v1/admin/devices/{id}",
+	"DELETE /v1/admin/devices/{id}",
+	"POST /v1/admin/devices/{id}/refresh",
+
 	// 文档模块（只读，随二进制分发）
 	"GET /v1/docs",
 	"GET /v1/docs/search",

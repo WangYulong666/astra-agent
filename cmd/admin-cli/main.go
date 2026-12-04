@@ -93,6 +93,8 @@ func run(args []string, out, errW io.Writer, in io.Reader) int {
 		return a.cmdAIObs(sub, rest)
 	case "memory":
 		return a.cmdMemory(sub, rest)
+	case "device":
+		return a.cmdDevice(sub, rest)
 	default:
 		fmt.Fprintf(errW, "未知命令：%s\n\n", cmd)
 		a.printMainHelp()
@@ -103,7 +105,7 @@ func run(args []string, out, errW io.Writer, in io.Reader) int {
 var knownCommands = map[string]bool{
 	"login": true, "whoami": true, "tenant": true, "user": true, "quota": true,
 	"key": true, "sandbox": true, "audit": true, "logs": true, "remote": true,
-	"obs": true, "aiobs": true, "memory": true,
+	"obs": true, "aiobs": true, "memory": true, "device": true,
 	"version": true, "help": true, "-h": true, "--help": true, "--version": true,
 }
 
@@ -112,7 +114,7 @@ var knownCommands = map[string]bool{
 var groupCommands = map[string]bool{
 	"tenant": true, "user": true, "quota": true, "key": true,
 	"sandbox": true, "audit": true, "logs": true, "remote": true, "obs": true,
-	"aiobs": true, "memory": true,
+	"aiobs": true, "memory": true, "device": true,
 }
 
 // splitCommand 与 astra-cli 同构：从左扫到第一个已知命令名作为锚点，
@@ -303,6 +305,11 @@ func (a *app) printMainHelp() {
   aiobs trace <traceID>                                      一条链路的瀑布
   aiobs stats                                                采集器状态（是否在丢数据）
   memory stats [--tenant ID]                                 记忆只读统计（不含内容）
+  device list                                                设备注册表（在线/负载/proot/最后探测）
+  device add --name N --url URL [--token T] [--label k=v]     登记宿主设备（登记后立刻探测）
+  device show <id>                                           单台详情（含能力快照与标签）
+  device rm <id> [--yes]                                      从注册表移除
+  device refresh <id>                                        立刻探测一次
   version                                                    版本
 
 全局 flags（可写在命令前后）：

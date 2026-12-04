@@ -18,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/WangYulong666/astra-agent/internal/device"
 )
 
 // 统一错误。上层靠这些分支决定「重建沙箱」还是「只重连」。
@@ -227,7 +229,9 @@ func New(name string, opts Options) (Provider, error) {
 	case "cube", "cubesandbox":
 		return NewCube(opts), nil
 	case "device", "phone":
-		return NewDevice(opts), nil
+		// NewDevicePool 内部按 DeviceURL / DeviceRegistry 分流：
+		// 给了 URL 就是原来的单设备行为，没给 URL 但有注册表就是多机池。
+		return NewDevicePool(opts), nil
 	default:
 		return nil, fmt.Errorf("sandbox: 未知 provider %q（可选 local / applecontainer / cube / device）", name)
 	}
@@ -250,6 +254,9 @@ type Options struct {
 	DeviceURL string
 	// DeviceToken 是 harness 的 Bearer token。空表示调试模式（harness 只允许回环）。
 	DeviceToken string
+	// DeviceRegistry 是设备注册表（多机模式）。DeviceURL 为空时，device provider
+	// 从这里按能力与负载挑设备；两者都为空则 provider 不可用。
+	DeviceRegistry device.Manager
 	// Verbose 打开 provider 内部日志。
 	Verbose bool
 }

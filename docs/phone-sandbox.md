@@ -241,3 +241,91 @@ DELETE /v1/machines/{id}/ports/{port}  → 204
 - rootfs 不还原 uid/gid/mtime/xattr（无 root 做不了）。
 - 开机自启、电池优化白名单引导。
 - 真机（国产 ROM 后台存活、功耗、`/sdcard` 差异）。
+
+---
+
+# 第三轮：多机管理（设备注册表 + 资源池 + 管理接口）
+
+一台控制面对多台手机，需要三件事：登记设备、持续探测健康与负载、按能力挑一台。
+
+## 1. 设备注册表（`internal/device`）
+
+```go
+type Manager interface {
+    Add / Update / Remove / Get / List
+    Refresh(ctx, id) (Device, error)   // 立刻探测一台
+    RefreshAll(ctx) error
+    Pick(ctx, PickRequest) (Device, error)   // 调度
+    Close() error
+}
+```
+
+- 持久化：`<DataDir>/devices.json`（**0600**，含 token；临时文件 + fsync + rename 原子替换）。
+  损坏文件不 panic、不覆盖——先备份成 `.corrupt` 再当空表。**单节点语义**，多副本要换 store 表。
+- 探测：`GET /v1/probe` + `GET /v1/machines` → 刷新 `Online / Running / LastSeen / Probe`。
+  **连续失败 `OfflineAfter`（默认 3）次才判离线**——手机切 Wi-Fi/蜂窝时单次失败是常态，
+  一次抖动就判离线会把负载全甩给剩下的设备，然后雪崩。失败时保留上次的能力快照，只换 `LastError`。
+- 后台巡检默认 30s，并发上限 8；`Close()` 幂等。
+- `Get/List` 返回深拷贝；`Token` 是 `json:"-"`，**任何列表接口都不会带出它**。
+
+### Pick 的淘汰顺序（可解释性是硬要求）
+
+按固定顺序过 7 条，**第一处不满足即返回该条原因**：
+停用 → 离线 → 本轮已排除 → 不属于该租户 → 已满载（running/max）→ 标签不匹配 → proot 能力（不可用 / 未装这个 rootfs）。
+
+全部不可用时 `ErrNoDevice` 里逐台列原因（最多 5 台）。排序是**全序**（负载少 → 余量大 → 最近见过 → ID 兜底），
+同样输入必然同样结果——否则 map 迭代顺序会让排障变成玄学。
+
+## 2. 池模式（`internal/sandbox/device_pool.go`）
+
+`Options.DeviceURL != ""` → 单设备（行为不变）；`DeviceURL == ""` 且有 `DeviceRegistry` → 池模式。
+`machineID → deviceID` 映射只是**加速缓存**，丢了就遍历所有设备的 `/v1/machines` 找回；
+建 machine 失败会把该设备加进 `Exclude` 换下一台（最多 3 次），挑不到设备时**原样保留 Pick 的原因**。
+
+### ⚠️ 一个只有 e2e 才抓得到的 bug
+
+注册表的 `Running` 是 30s 巡检快照（**最终一致**）。刚建完一台、紧接着建第二台时快照还没刷新，
+两台都显示 `0/1` → 两个会话全堆到同一台。实测复现：A:0 B:2。
+
+修法不是「把已满的设备预排除」——那会让报错文案变成「本轮已排除」，用户看不出真正原因是满载。
+正确做法是给 `PickRequest` 加 `LocalLoad map[string]int`（调用方已知的负载），
+注册表用 `max(快照, 本地)` 判定容量与排序，原因文案仍然是 `已满载（1/1）`。
+
+## 3. 管理接口与 CLI
+
+```
+GET    /v1/admin/devices                列表
+POST   /v1/admin/devices                登记（tenantId 只从 principal 取，请求体传了也忽略）
+GET    /v1/admin/devices/{id}
+PATCH  /v1/admin/devices/{id}
+DELETE /v1/admin/devices/{id}
+POST   /v1/admin/devices/{id}/refresh   立刻探测
+```
+读用 `ActionSandboxRead`、写用 `ActionSandboxManage`（`refresh` 会真打一次探测，所以归 manage）。
+租户口径与 remotedesk 一致：**不匹配一律 404**，不区分「不存在」与「不是你的」。
+契约：`internal/api/openapi.yaml` 与 `openapi_test.go` 的 `codeRoutes` 两处同步（双向漂移测试会红）。
+
+```
+admin-cli device list | add --name N --url U [--token T] [--label k=v] [--max-machines N]
+             | show <id> | rm <id> | refresh <id>
+```
+退出码：0 成功 / 1 找不到（404）/ 2 其它。
+注意 `--token` 在 `device add` 上是**设备 harness 的 token**，控制面凭据走 `ASTRA_TOKEN`
+（同一个 FlagSet 不能注册两个 `--token`）。
+
+## 4. 实测（两台本地 harness 当两台设备）
+
+```
+登记 dev-A / dev-B（各 maxMachines=1）→ online=true
+会话1 → completed；会话2 → completed
+A:1  B:1                       ← 容量正确分散
+会话3 → 500 {"error":"…没有可用设备: dev-B: 已满载（1/1）；dev-A: 已满载（1/1）"}
+```
+另外验过：杀掉一台后新会话故障转移；单设备模式行为不变（有回归用例）。
+
+## 5. 没做
+
+- 多副本控制面（注册表是单节点文件）。
+- 设备能力之外的调度策略（没有地理位置、电量、成本权重）。
+- Web 管理界面（目前只有 API + CLI）。
+- 真机多设备联调。

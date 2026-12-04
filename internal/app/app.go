@@ -28,6 +28,7 @@ import (
 	"github.com/WangYulong666/astra-agent/internal/aitelemetry"
 	"github.com/WangYulong666/astra-agent/internal/api"
 	"github.com/WangYulong666/astra-agent/internal/auth"
+	"github.com/WangYulong666/astra-agent/internal/device"
 	"github.com/WangYulong666/astra-agent/internal/distill"
 	"github.com/WangYulong666/astra-agent/internal/egress"
 	"github.com/WangYulong666/astra-agent/internal/eventbus"
@@ -113,15 +114,17 @@ const (
 
 // Server 是一个装配完成、可以 Start 的控制面。
 type Server struct {
-	cfg    Config
-	lg     *log.Logger
-	st     store.Store
-	admin  store.AdminStore
-	mgr    *runner.Manager
-	prov   sandbox.Provider
-	hub    *eventbus.Hub
-	reaper *lifecycle.Reaper
-	auth   *auth.Service
+	cfg   Config
+	lg    *log.Logger
+	st    store.Store
+	admin store.AdminStore
+	mgr   *runner.Manager
+	prov  sandbox.Provider
+	// devices 是手机/宿主设备注册表（多机模式）。
+	devices device.Manager
+	hub     *eventbus.Hub
+	reaper  *lifecycle.Reaper
+	auth    *auth.Service
 	// 全局事件旁路的停止函数（trace 上报、记忆入库）。
 	// 必须在关存储之前调用：它们可能还在写，先停再关。
 	stopTrace   func()
@@ -184,11 +187,22 @@ func New(cfg Config) (*Server, error) {
 	s.st, s.admin = st, adminStore
 	s.hub = eventbus.New()
 
+	devices, err := device.New(device.Config{
+		Path:   filepath.Join(cfg.DataDir, "devices.json"),
+		Logger: lg,
+	})
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	s.devices = devices
+
 	prov, err := sandbox.New(cfg.Provider, sandbox.Options{
-		Root:        filepath.Join(cfg.DataDir, "sandboxes"),
-		ProxyBin:    sandbox.ResolveProxyBin(""),
-		DeviceURL:   cfg.DeviceURL,
-		DeviceToken: cfg.DeviceToken,
+		Root:           filepath.Join(cfg.DataDir, "sandboxes"),
+		ProxyBin:       sandbox.ResolveProxyBin(""),
+		DeviceURL:      cfg.DeviceURL,
+		DeviceToken:    cfg.DeviceToken,
+		DeviceRegistry: devices,
 	})
 	if err != nil {
 		st.Close()
@@ -479,6 +493,7 @@ func New(cfg Config) (*Server, error) {
 		Collab: coord, Ledger: ledger,
 		Capabilities: caps, SkillHub: skillHub, Insights: insights, Docs: docsLib,
 		Remote:            remote,
+		Devices:           s.devices,
 		Telemetry:         s.telemetry,
 		TelemetryIngester: s.ingester,
 		Tunnel: func() relay.TunnelStats {
@@ -615,6 +630,9 @@ func (s *Server) Close() error {
 	// 采集器先关：它内部有异步写盘协程，必须在关存储/退出前把队列落完。
 	if s.telemetry != nil {
 		_ = s.telemetry.Close()
+		if s.devices != nil {
+			_ = s.devices.Close()
+		}
 	}
 	// 隧道先断：否则 relay 侧会认为设备还在线，手机连上来一直等到超时。
 	if s.tunnel != nil {

@@ -64,6 +64,8 @@ tags:
     description: "用户视角行动账本：做了什么、卡在哪、为什么停了。"
   - name: Remote
     description: "远程桌面：手机看/控电脑（监看、快捷操作、键鼠接管、审批与急停）。"
+  - name: Devices
+    description: "设备注册表（多机模式）：登记手机/宿主设备、探测在线与负载。归属到租户，token 绝不回显。"
   - name: Docs
     description: "内置文档库：使用指南随二进制分发，功能总览运行时生成。"
   - name: Capabilities
@@ -2609,6 +2611,184 @@ paths:
                 additionalProperties: true
         "503":
           description: "AI 可观测未接入。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/admin/devices:
+    get:
+      operationId: device_list
+      summary: "列出本租户的宿主设备（按名字排序，含在线状态与负载）。"
+      tags: [Devices]
+      responses:
+        "200":
+          description: "设备列表。"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+        "503":
+          description: "设备注册表未启用。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      operationId: device_add
+      summary: "登记一台宿主设备；登记后立刻探测一次。租户取自登录身份，请求体里的 tenantId 被忽略。"
+      tags: [Devices]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "201":
+          description: "设备记录（token 不回显）。"
+        "400":
+          description: "name/url 缺失或 url 不合法。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "409":
+          description: "同名设备已存在。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "503":
+          description: "设备注册表未启用。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/admin/devices/{id}:
+    get:
+      operationId: device_get
+      summary: "取单台设备的探测快照。"
+      tags: [Devices]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: "设备 id。"
+      responses:
+        "200":
+          description: "设备记录（token 不回显）。"
+        "404":
+          description: "设备不存在或不属于当前租户。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "503":
+          description: "设备注册表未启用。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      operationId: device_update
+      summary: "改设备（名字/地址/token/标签/启用状态/并发上限）；换地址或 token 会重新探测。"
+      tags: [Devices]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: "设备 id。"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: "更新后的设备记录（token 不回显）。"
+        "400":
+          description: "字段取值不合法。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: "设备不存在或不属于当前租户。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "409":
+          description: "同名设备已存在。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "503":
+          description: "设备注册表未启用。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: device_remove
+      summary: "从注册表移除一台设备。"
+      tags: [Devices]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: "设备 id。"
+      responses:
+        "204":
+          description: "已移除。"
+        "404":
+          description: "设备不存在或不属于当前租户。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "503":
+          description: "设备注册表未启用。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/admin/devices/{id}/refresh:
+    post:
+      operationId: device_refresh
+      summary: "立刻探测一次并刷新在线状态与负载快照。"
+      tags: [Devices]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: "设备 id。"
+      responses:
+        "200":
+          description: "刷新后的设备记录。"
+        "404":
+          description: "设备不存在或不属于当前租户。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "503":
+          description: "设备注册表未启用。"
           content:
             application/json:
               schema:
